@@ -1,5 +1,6 @@
 // State Aplikasi
 let currentPos = null; // { lat, lon, accuracy, speed, altitude }
+let rawFilteredPos = null;
 let deviceHeading = 0; // Arah kompas HP (0-360)
 let activeTarget = null; // { id, name, lat, lon }
 let isMarineMode = false; // false = Darat/Gunung (km, km/j), true = Laut (NM, knot)
@@ -30,7 +31,7 @@ updateWaypointCount();
 startGPS();
 startCompass();
 
-// 1. Pelacakan GPS Satelit Real-time
+// 1. Pelacakan GPS Satelit Real-time dengan Filter Drift & Akurasi
 function startGPS() {
   if (!('geolocation' in navigator)) {
     currentCoordsEl.textContent = 'Perangkat tidak mendukung GPS';
@@ -40,18 +41,83 @@ function startGPS() {
   navigator.geolocation.watchPosition(
     (pos) => {
       const { latitude, longitude, accuracy, speed, altitude } = pos.coords;
-      currentPos = {
-        lat: latitude,
-        lon: longitude,
-        accuracy: accuracy || 0,
-        speed: speed || 0, // m/s
-        altitude: altitude // meter
-      };
+      const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 999;
 
-      gpsStatusEl.textContent = 'Satelit Terkunci';
+      // Tolak pembacaan sangat melenceng jika sudah punya posisi yang jauh lebih akurat
+      if (currentPos && acc > 35 && acc > currentPos.accuracy * 2) {
+        gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(acc)} m (difilter)`;
+        return;
+      }
+
+      let cleanSpeedMs = typeof speed === 'number' && speed >= 0 ? speed : 0;
+
+      if (!rawFilteredPos) {
+        rawFilteredPos = { lat: latitude, lon: longitude };
+        currentPos = {
+          lat: latitude,
+          lon: longitude,
+          accuracy: acc,
+          speed: cleanSpeedMs < 0.6 ? 0 : cleanSpeedMs,
+          altitude: altitude
+        };
+      } else {
+        const movedMeters = calculateDistance(
+          rawFilteredPos.lat,
+          rawFilteredPos.lon,
+          latitude,
+          longitude
+        );
+
+        // Ambang batas gerak: jika pergeseran lebih kecil dari setengah akurasi (atau < 2.5m), anggap diam
+        const jitterThreshold = Math.max(2.5, Math.min(acc * 0.45, 12));
+
+        if (movedMeters < jitterThreshold && cleanSpeedMs < 1.2) {
+          // Pertahankan koordinat agar tidak merayap saat diam, perbarui akurasi & altitude saja
+          currentPos = {
+            ...currentPos,
+            accuracy: acc,
+            speed: 0,
+            altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude
+          };
+        } else {
+          // Haluskan koordinat dengan bobot lebih besar saat akurasi bagus
+          const alpha = acc <= 10 ? 0.45 : acc <= 20 ? 0.3 : 0.15;
+          rawFilteredPos.lat = rawFilteredPos.lat + alpha * (latitude - rawFilteredPos.lat);
+          rawFilteredPos.lon = rawFilteredPos.lon + alpha * (longitude - rawFilteredPos.lon);
+
+          // Jika browser tidak memberi speed valid, hitung estimasi kecepatan dari jarak & waktu
+          if ((speed === null || speed === undefined || speed <= 0) && currentPos._lastTs) {
+            const dtSec = (pos.timestamp - currentPos._lastTs) / 1000;
+            if (dtSec > 0.3 && dtSec < 10) {
+              const stepDist = calculateDistance(currentPos.lat, currentPos.lon, rawFilteredPos.lat, rawFilteredPos.lon);
+              cleanSpeedMs = stepDist / dtSec;
+            }
+          }
+
+          // Redam noise kecepatan rendah (< 0.65 m/s ≈ 2.3 km/jam)
+          if (cleanSpeedMs < 0.65) {
+            cleanSpeedMs = 0;
+          }
+
+          currentPos = {
+            lat: rawFilteredPos.lat,
+            lon: rawFilteredPos.lon,
+            accuracy: acc,
+            speed: cleanSpeedMs,
+            altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude,
+            _lastTs: pos.timestamp
+          };
+        }
+
+        if (!currentPos._lastTs) {
+          currentPos._lastTs = pos.timestamp;
+        }
+      }
+
+      gpsStatusEl.textContent = acc <= 15 ? 'Satelit Akurat' : 'Satelit Terkunci';
       gpsStatusEl.className = 'status-badge locked';
 
-      currentCoordsEl.textContent = `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+      currentCoordsEl.textContent = `${currentPos.lat.toFixed(6)}, ${currentPos.lon.toFixed(6)}`;
       gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.accuracy)} m`;
 
       updateTelemetry();
@@ -63,7 +129,7 @@ function startGPS() {
     },
     {
       enableHighAccuracy: true,
-      maximumAge: 1000,
+      maximumAge: 0,
       timeout: 15000
     }
   );
@@ -73,13 +139,13 @@ function startGPS() {
 function startCompass() {
   const handleOrientation = (event) => {
     let heading = null;
-    if (event.webkitCompassHeading !== undefined) {
+    if (event.webkitCompassHeading !== undefined && event.webkitCompassHeading !== null) {
       heading = event.webkitCompassHeading;
-    } else if (event.alpha !== null) {
+    } else if (event.alpha !== null && event.alpha !== undefined) {
       heading = 360 - event.alpha;
     }
 
-    if (heading !== null) {
+    if (heading !== null && !isNaN(heading)) {
       deviceHeading = (heading + 360) % 360;
       compassDialEl.style.transform = `rotate(${-deviceHeading}deg)`;
       headingDegEl.textContent = `${Math.round(deviceHeading)}°`;
@@ -89,9 +155,8 @@ function startCompass() {
 
   if ('ondeviceorientationabsolute' in window) {
     window.addEventListener('deviceorientationabsolute', handleOrientation, true);
-  } else {
-    window.addEventListener('deviceorientation', handleOrientation, true);
   }
+  window.addEventListener('deviceorientation', handleOrientation, true);
 }
 
 // 3. Perhitungan Matematika Navigasi (Haversine & Bearing)
@@ -340,4 +405,3 @@ document.getElementById('btn-share-pos').addEventListener('click', async () => {
     alert('Koordinat berhasil disalin ke clipboard!');
   }
 });
-
