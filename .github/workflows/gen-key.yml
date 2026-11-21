@@ -1,0 +1,31 @@
+name: Generate Keystore Base64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  gen-key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Generate JKS and print Base64
+        run: |
+          keytool -genkeypair -v \
+            -keystore arahalam-release.jks \
+            -alias arahalam \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass 0707ham \
+            -keypass 0707ham \
+            -dname "CN=ArahAlam, OU=App, O=ArahAlam, L=ID, S=ID, C=ID"
+
+          echo "=== BASE64 START ==="
+          base64 -w 0 arahalam-release.jks
+          echo ""
+          echo "=== BASE64 END ==="
