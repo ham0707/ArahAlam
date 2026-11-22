@@ -435,3 +435,28 @@ input {
   margin-bottom: 10px;
 }
 
+.track-btn {
+  color: var(--accent-green);
+  font-size: 11px;
+}
+
+.track-btn.recording {
+  background: rgba(255, 82, 82, 0.22);
+  border-color: var(--accent-red);
+  color: var(--accent-red);
+}
+
+.track-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 500;
+  background: rgba(11, 17, 23, 0.88);
+  color: #00e5ff;
+  border: 1px solid var(--border-color);
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: monospace;
+}
