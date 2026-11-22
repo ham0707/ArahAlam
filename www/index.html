@@ -30,7 +30,7 @@
 
     <section class="target-banner">
       <div class="target-info">
-        <span class="label">TUJUAN AKTIF:</span>
+        <span class="label">TUJUAN AKTIF (<span id="val-eta">ETA: --</span>):</span>
         <strong id="active-target-name">Belum ada tujuan dipilih</strong>
         <small id="active-target-coords">-- , --</small>
       </div>
@@ -89,8 +89,8 @@
     </div>
 
     <section class="current-pos-bar">
-      <div>
-        <span class="label">POSISI ANDA SAAT INI</span>
+      <div id="pos-format-trigger" title="Ketuk untuk ganti DD / DMS">
+        <span class="label">POSISI (<span id="coord-format-label">DD</span>) • <span id="offline-tile-count">0 cache</span></span>
         <div id="current-coords" class="coords-text">Menunggu sinyal GPS...</div>
         <small id="gps-accuracy" class="accuracy-text">Akurasi: -- m</small>
       </div>
