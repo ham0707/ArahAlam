@@ -4,6 +4,7 @@ let deviceHeading = 0;
 let smoothedHeading = null;
 let activeTarget = null;
 let isMarineMode = false;
+let useDMSFormat = false;
 let waypoints = JSON.parse(localStorage.getItem('arahalam_waypoints')) || [];
 let pendingSaveCoords = null;
 
@@ -25,6 +26,7 @@ const gpsStatusEl = document.getElementById('gps-status');
 const unitToggleBtn = document.getElementById('unit-toggle');
 const activeTargetNameEl = document.getElementById('active-target-name');
 const activeTargetCoordsEl = document.getElementById('active-target-coords');
+const valEtaEl = document.getElementById('val-eta');
 const btnClearTarget = document.getElementById('btn-clear-target');
 
 const tabCompass = document.getElementById('tab-compass');
@@ -42,6 +44,8 @@ const valBearingEl = document.getElementById('val-bearing');
 const valAltitudeEl = document.getElementById('val-altitude');
 
 const currentCoordsEl = document.getElementById('current-coords');
+const coordFormatLabelEl = document.getElementById('coord-format-label');
+const offlineTileCountEl = document.getElementById('offline-tile-count');
 const gpsAccuracyEl = document.getElementById('gps-accuracy');
 const wpCountEl = document.getElementById('wp-count');
 
@@ -51,8 +55,40 @@ const trackInfoBadge = document.getElementById('track-info-badge');
 
 updateWaypointCount();
 updateTrackUI();
+refreshOfflineTileCount();
 startGPS();
 startCompass();
+
+function toDMS(deg, isLat) {
+  const dir = isLat ? (deg >= 0 ? 'LU' : 'LS') : (deg >= 0 ? 'BT' : 'BB');
+  const abs = Math.abs(deg);
+  const d = Math.floor(abs);
+  const minFloat = (abs - d) * 60;
+  const m = Math.floor(minFloat);
+  const s = ((minFloat - m) * 60).toFixed(1);
+  return `${d}°${m}'${s}" ${dir}`;
+}
+
+function formatCoordsPair(lat, lon) {
+  if (!useDMSFormat) {
+    return `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+  }
+  return `${toDMS(lat, true)} • ${toDMS(lon, false)}`;
+}
+
+const posFormatTrigger = document.getElementById('pos-format-trigger');
+if (posFormatTrigger) {
+  posFormatTrigger.addEventListener('click', () => {
+    useDMSFormat = !useDMSFormat;
+    if (coordFormatLabelEl) coordFormatLabelEl.textContent = useDMSFormat ? 'DMS' : 'DD';
+    if (currentPos) {
+      currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
+    }
+    if (activeTarget) {
+      activeTargetCoordsEl.textContent = formatCoordsPair(activeTarget.lat, activeTarget.lon);
+    }
+  });
+}
 
 // Cache Tile Peta Offline via IndexedDB
 const TILE_DB_NAME = 'ArahAlamOfflineTiles';
@@ -65,6 +101,18 @@ function openTileDB() {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+async function refreshOfflineTileCount() {
+  if (!offlineTileCountEl) return;
+  try {
+    const db = await openTileDB();
+    const tx = db.transaction(TILE_STORE_NAME, 'readonly');
+    const req = tx.objectStore(TILE_STORE_NAME).count();
+    req.onsuccess = () => {
+      offlineTileCountEl.textContent = `${req.result} cache`;
+    };
+  } catch {}
 }
 
 async function getCachedTile(key) {
@@ -86,6 +134,7 @@ async function saveCachedTile(key, blob) {
     const db = await openTileDB();
     const tx = db.transaction(TILE_STORE_NAME, 'readwrite');
     tx.objectStore(TILE_STORE_NAME).put(blob, key);
+    tx.oncomplete = () => refreshOfflineTileCount();
   } catch {}
 }
 
@@ -283,7 +332,8 @@ document.getElementById('btn-download-offline').addEventListener('click', async 
     } catch {}
   }
 
-  toast.textContent = `Selesai! ${saved} petak peta tersimpan offline.`;
+  refreshOfflineTileCount();
+  toast.textContent = `Selesai! ${saved} petak peta diproses.`;
   setTimeout(() => toast.classList.add('hidden'), 3000);
 });
 
@@ -462,7 +512,7 @@ function startGPS() {
       gpsStatusEl.textContent = acc <= 15 ? 'Satelit Akurat' : 'Satelit Terkunci';
       gpsStatusEl.className = 'status-badge locked';
 
-      currentCoordsEl.textContent = `${currentPos.lat.toFixed(6)}, ${currentPos.lon.toFixed(6)}`;
+      currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
       gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.accuracy)} m`;
 
       recordTrackPoint(currentPos);
@@ -532,6 +582,17 @@ function calculateBearing(lat1, lon1, lat2, lon2) {
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
+function formatETA(distMeters, speedMs) {
+  if (!speedMs || speedMs < 0.42) return 'ETA: --';
+  const sec = distMeters / speedMs;
+  if (sec < 60) return `ETA: ${Math.round(sec)} dtk`;
+  const min = sec / 60;
+  if (min < 60) return `ETA: ${Math.round(min)} mnt`;
+  const jam = Math.floor(min / 60);
+  const sisaMin = Math.round(min % 60);
+  return `ETA: ${jam}j ${sisaMin}m`;
+}
+
 function updateTelemetry() {
   if (!currentPos) return;
 
@@ -549,6 +610,7 @@ function updateTelemetry() {
     const bearing = calculateBearing(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
 
     valBearingEl.textContent = `${Math.round(bearing)}°`;
+    if (valEtaEl) valEtaEl.textContent = formatETA(distMeters, currentPos.speed);
 
     if (isMarineMode) {
       const nm = distMeters / 1852;
@@ -562,6 +624,7 @@ function updateTelemetry() {
   } else {
     valDistanceEl.textContent = '--';
     valBearingEl.textContent = '--°';
+    if (valEtaEl) valEtaEl.textContent = 'ETA: --';
   }
 }
 
@@ -631,7 +694,7 @@ function updateWaypointCount() {
 function setActiveTarget(wp) {
   activeTarget = wp;
   activeTargetNameEl.textContent = wp.name;
-  activeTargetCoordsEl.textContent = `${wp.lat.toFixed(6)}, ${wp.lon.toFixed(6)}`;
+  activeTargetCoordsEl.textContent = formatCoordsPair(wp.lat, wp.lon);
   btnClearTarget.classList.remove('hidden');
   updateTelemetry();
   updateTargetLineOnMap();
@@ -641,6 +704,7 @@ btnClearTarget.addEventListener('click', () => {
   activeTarget = null;
   activeTargetNameEl.textContent = 'Belum ada tujuan dipilih';
   activeTargetCoordsEl.textContent = '-- , --';
+  if (valEtaEl) valEtaEl.textContent = 'ETA: --';
   btnClearTarget.classList.add('hidden');
   targetArrowWrapperEl.classList.add('hidden');
   updateTelemetry();
