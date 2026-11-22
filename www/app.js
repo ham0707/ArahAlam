@@ -128,7 +128,7 @@ function initMap() {
     setTimeout(() => {
       map.invalidateSize();
       updateTrackUI();
-    }, 100);
+    }, 150);
     return;
   }
 
@@ -154,6 +154,10 @@ function initMap() {
   renderMapWaypoints();
   updateMapPosition(true);
   updateTrackUI();
+
+  setTimeout(() => {
+    if (map) map.invalidateSize();
+  }, 150);
 }
 
 function setMapBaseLayer(satellite) {
@@ -612,7 +616,7 @@ if (wakeLockBtn) {
   wakeLockBtn.addEventListener('click', toggleWakeLock);
 }
 
-// Waypoints
+// Waypoints & Backup/Restore
 function saveWaypointsToStorage() {
   localStorage.setItem('arahalam_waypoints', JSON.stringify(waypoints));
   updateWaypointCount();
@@ -705,6 +709,63 @@ document.getElementById('btn-add-manual').addEventListener('click', () => {
   document.getElementById('input-wp-lat').value = '';
   document.getElementById('input-wp-lon').value = '';
 });
+
+const backupArea = document.getElementById('backup-json-area');
+const btnExportWp = document.getElementById('btn-export-wp');
+const btnImportWp = document.getElementById('btn-import-wp');
+
+if (btnExportWp && backupArea) {
+  btnExportWp.addEventListener('click', async () => {
+    const jsonStr = JSON.stringify(waypoints, null, 2);
+    backupArea.value = jsonStr;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(jsonStr);
+        alert('Backup titik lokasi disalin ke clipboard & kotak teks!');
+      } else {
+        alert('Backup titik lokasi ditampilkan di kotak teks.');
+      }
+    } catch (_) {
+      alert('Backup titik lokasi ditampilkan di kotak teks.');
+    }
+  });
+}
+
+if (btnImportWp && backupArea) {
+  btnImportWp.addEventListener('click', () => {
+    const raw = backupArea.value.trim();
+    if (!raw) {
+      alert('Tempelkan data JSON backup terlebih dahulu.');
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        alert('Format backup tidak valid.');
+        return;
+      }
+      const validItems = parsed
+        .filter((item) => item && typeof item.lat === 'number' && typeof item.lon === 'number')
+        .map((item, idx) => ({
+          id: item.id || Date.now() + idx,
+          name: String(item.name || `Titik Restore #${idx + 1}`),
+          lat: item.lat,
+          lon: item.lon
+        }));
+
+      if (validItems.length === 0) {
+        alert('Tidak ada koordinat valid yang ditemukan.');
+        return;
+      }
+
+      waypoints = validItems;
+      saveWaypointsToStorage();
+      alert(`Berhasil memulihkan ${validItems.length} titik lokasi!`);
+    } catch (_) {
+      alert('Gagal membaca JSON. Pastikan teks disalin utuh.');
+    }
+  });
+}
 
 function renderWaypointList() {
   const listEl = document.getElementById('waypoint-list');
