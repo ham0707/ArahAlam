@@ -1,5 +1,6 @@
 let currentPos = null;
 let rawFilteredPos = null;
+let lastGpsFixTime = 0;
 let deviceHeading = 0;
 let smoothedHeading = null;
 let activeTarget = null;
@@ -23,6 +24,7 @@ let targetLine = null;
 let waypointMarkers = [];
 
 const gpsStatusEl = document.getElementById('gps-status');
+const netStatusEl = document.getElementById('net-status');
 const unitToggleBtn = document.getElementById('unit-toggle');
 const activeTargetNameEl = document.getElementById('active-target-name');
 const activeTargetCoordsEl = document.getElementById('active-target-coords');
@@ -53,11 +55,37 @@ const btnToggleTrack = document.getElementById('btn-toggle-track');
 const btnClearTrack = document.getElementById('btn-clear-track');
 const trackInfoBadge = document.getElementById('track-info-badge');
 
+updateNetworkStatus();
 updateWaypointCount();
 updateTrackUI();
 refreshOfflineTileCount();
 startGPS();
 startCompass();
+
+// Pantau Status Koneksi Online / Offline
+function updateNetworkStatus() {
+  if (!netStatusEl) return;
+  if (navigator.onLine) {
+    netStatusEl.textContent = '🌐 Online';
+    netStatusEl.className = 'status-badge online';
+  } else {
+    netStatusEl.textContent = '📴 Offline';
+    netStatusEl.className = 'status-badge offline';
+  }
+}
+
+window.addEventListener('online', updateNetworkStatus);
+window.addEventListener('offline', updateNetworkStatus);
+
+// Pantau Kesegaran Sinyal GPS (Peringatan jika > 15 detik tanpa update)
+setInterval(() => {
+  if (!lastGpsFixTime) return;
+  const ageSec = Math.floor((Date.now() - lastGpsFixTime) / 1000);
+  if (ageSec >= 15) {
+    gpsStatusEl.textContent = `⚠️ Sinyal Lama (${ageSec}d)`;
+    gpsStatusEl.className = 'status-badge searching';
+  }
+}, 3000);
 
 function toDMS(deg, isLat) {
   const dir = isLat ? (deg >= 0 ? 'LU' : 'LS') : (deg >= 0 ? 'BT' : 'BB');
@@ -290,6 +318,13 @@ document.getElementById('btn-download-offline').addEventListener('click', async 
   if (!map) return;
   const toast = document.getElementById('offline-progress');
   toast.classList.remove('hidden');
+
+  if (!navigator.onLine) {
+    toast.textContent = 'Sedang offline. Aktifkan data untuk unduh peta baru.';
+    setTimeout(() => toast.classList.add('hidden'), 3000);
+    return;
+  }
+
   toast.textContent = 'Menyiapkan unduhan peta offline...';
 
   const center = map.getCenter();
@@ -451,6 +486,7 @@ function startGPS() {
 
   navigator.geolocation.watchPosition(
     (pos) => {
+      lastGpsFixTime = Date.now();
       const { latitude, longitude, accuracy, speed, altitude } = pos.coords;
       const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 999;
 
