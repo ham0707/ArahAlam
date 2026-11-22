@@ -51,19 +51,28 @@ body {
 .brand-icon { font-size: 24px; }
 .brand h1 { font-size: 17px; font-weight: 700; }
 
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
 .header-actions {
   display: flex;
   gap: 6px;
 }
 
 .status-badge {
-  font-size: 10px;
+  font-size: 9px;
   padding: 2px 6px;
   border-radius: 4px;
-  font-weight: 600;
+  font-weight: 700;
 }
 .status-badge.searching { background: rgba(255, 171, 0, 0.2); color: var(--accent-amber); }
 .status-badge.locked { background: rgba(0, 230, 118, 0.2); color: var(--accent-green); }
+.status-badge.online { background: rgba(0, 229, 255, 0.16); color: #00e5ff; }
+.status-badge.offline { background: rgba(255, 82, 82, 0.2); color: var(--accent-red); }
 
 .btn-unit {
   background: var(--card-bg);
