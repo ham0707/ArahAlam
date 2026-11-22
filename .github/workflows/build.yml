@@ -61,32 +61,7 @@ jobs:
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/arahalam-key.jks
-            cat << 'EOF' > apply_signing.py
-p = "android/app/build.gradle"
-s = open(p, "r", encoding="utf-8").read()
-block = (
-    "\n    signingConfigs {\n"
-    "        release {\n"
-    "            storeFile file(\"arahalam-key.jks\")\n"
-    "            storePassword System.getenv(\"STORE_PASSWORD\") ?: \"\"\n"
-    "            keyAlias System.getenv(\"KEY_ALIAS\") ?: \"\"\n"
-    "            keyPassword System.getenv(\"KEY_PASSWORD\") ?: \"\"\n"
-    "        }\n"
-    "    }\n"
-    "    buildTypes {\n"
-    "        release {\n"
-    "            signingConfig signingConfigs.release\n"
-    "            minifyEnabled false\n"
-    "            shrinkResources false\n"
-    "        }\n"
-    "    }\n"
-)
-if "android {" in s and "arahalam-key.jks" not in s:
-    s = s.replace("android {", "android {" + block, 1)
-    open(p, "w", encoding="utf-8").write(s)
-EOF
-            python3 apply_signing.py
-            rm -f apply_signing.py
+            printf '\nandroid.signingConfigs {\n    release {\n        storeFile file("arahalam-key.jks")\n        storePassword System.getenv("STORE_PASSWORD")\n        keyAlias System.getenv("KEY_ALIAS")\n        keyPassword System.getenv("KEY_PASSWORD")\n    }\n}\nandroid.buildTypes.release.signingConfig = android.signingConfigs.release\n' >> "$GRADLE_FILE"
           fi
 
       - name: Build APK
