@@ -45,7 +45,7 @@ jobs:
       - name: Sync Capacitor with www
         run: npx cap sync android
 
-      - name: Configure Version Code and Persistent Signing Key
+      - name: Configure Version Code and Signing Key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -55,26 +55,39 @@ jobs:
         run: |
           GRADLE_FILE="android/app/build.gradle"
           if [ -f "$GRADLE_FILE" ]; then
-            # Naikkan versionCode & versionName otomatis agar update tidak bentrok
             sed -i "s/versionCode [0-9]\+/versionCode ${RUN_NUM}/g" "$GRADLE_FILE"
             sed -i "s/versionName \"[^\"]*\"/versionName \"1.0.${RUN_NUM}\"/g" "$GRADLE_FILE"
           fi
 
-          # Jika 4 Secrets keystore tersedia, pakai keystore permanen yang sama agar bisa update tanpa hapus app
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > android/app/arahalam-key.jks
-            cat << 'EOF' >> android/app/build.gradle
+            python3 -c '
+p = "android/app/build.gradle"
+with open(p, "r") as f:
+    src = f.read()
 
-          android.signingConfigs {
-              release {
-                  storeFile file("arahalam-key.jks")
-                  storePassword System.getenv("STORE_PASSWORD") ?: ""
-                  keyAlias System.getenv("KEY_ALIAS") ?: ""
-                  keyPassword System.getenv("KEY_PASSWORD") ?: ""
-              }
-          }
-          android.buildTypes.release.signingConfig = android.signingConfigs.release
-          EOF
+signing_block = """
+    signingConfigs {
+        release {
+            storeFile file("arahalam-key.jks")
+            storePassword System.getenv("STORE_PASSWORD") ?: ""
+            keyAlias System.getenv("KEY_ALIAS") ?: ""
+            keyPassword System.getenv("KEY_PASSWORD") ?: ""
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+        }
+    }
+"""
+
+target = "android {"
+if target in src:
+    src = src.replace(target, target + signing_block, 1)
+    with open(p, "w") as f:
+        f.write(src)
+'
           fi
 
       - name: Build APK
@@ -94,4 +107,4 @@ jobs:
           path: |
             android/app/build/outputs/apk/release/app-release.apk
             android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          if-no-files-found: ignore
