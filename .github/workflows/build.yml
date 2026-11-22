@@ -59,16 +59,30 @@ jobs:
             sed -i "s/versionName \"[^\"]*\"/versionName \"1.0.${RUN_NUM}\"/g" "$GRADLE_FILE"
           fi
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+          MISSING=""
+          [ -z "$KEYSTORE_BASE64" ] && MISSING="$MISSING KEYSTORE_BASE64"
+          [ -z "$STORE_PASSWORD" ] && MISSING="$MISSING STORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && MISSING="$MISSING KEY_PASSWORD"
+
+          if [ -z "$MISSING" ]; then
+            echo "Semua secrets keystore lengkap. Menyiapkan signing release..."
             echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/arahalam-key.jks
-            printf '\nandroid.signingConfigs {\n    release {\n        storeFile file("arahalam-key.jks")\n        storePassword System.getenv("STORE_PASSWORD")\n        keyAlias System.getenv("KEY_ALIAS")\n        keyPassword System.getenv("KEY_PASSWORD")\n    }\n}\nandroid.buildTypes.release.signingConfig = android.signingConfigs.release\n' >> "$GRADLE_FILE"
+            printf '\nandroid {\n    signingConfigs {\n        create("release") {\n            storeFile = file("arahalam-key.jks")\n            storePassword = System.getenv("STORE_PASSWORD")\n            keyAlias = System.getenv("KEY_ALIAS")\n            keyPassword = System.getenv("KEY_PASSWORD")\n        }\n    }\n    buildTypes {\n        getByName("release") {\n            signingConfig = signingConfigs.getByName("release")\n            isMinifyEnabled = false\n            isShrinkResources = false\n        }\n    }\n}\n' >> "$GRADLE_FILE"
+          else
+            echo "Peringatan: secret berikut kosong atau belum terbaca:$MISSING"
           fi
 
       - name: Build APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.STORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_ALIAS }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             ./gradlew assembleRelease
           else
             ./gradlew assembleDebug
