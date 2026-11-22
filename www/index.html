@@ -47,11 +47,9 @@
           <span class="cardinal west">B</span>
           <div class="compass-ring"></div>
         </div>
-        <!-- Panah Penunjuk Titik Tujuan -->
         <div id="target-arrow-wrapper" class="target-arrow-wrapper hidden">
           <div class="target-arrow"></div>
         </div>
-        <!-- Titik Tengah -->
         <div class="center-hub">
           <span id="heading-deg">0°</span>
         </div>
@@ -71,7 +69,6 @@
       <div id="offline-progress" class="offline-toast hidden">Menyiapkan peta offline...</div>
     </section>
 
-    <!-- Data Telemetri Utama -->
     <div class="telemetry-grid">
       <div class="tele-card primary">
         <span class="tele-label">JARAK TUJUAN</span>
@@ -106,7 +103,7 @@
     </footer>
   </div>
 
-  <!-- Modal Daftar Waypoints & Input Manual -->
+  <!-- Modal Daftar Waypoints, Input Manual & Backup/Restore -->
   <div id="modal-waypoints" class="modal hidden">
     <div class="modal-content">
       <div class="modal-header">
@@ -121,6 +118,14 @@
           <input type="number" step="any" id="input-wp-lon" placeholder="Longitude (110.5800)" />
         </div>
         <button id="btn-add-manual" class="btn-primary full-width">Simpan Titik Manual</button>
+      </div>
+      <div class="manual-input-box">
+        <h3>💾 Backup & Restore Titik</h3>
+        <div class="coord-inputs">
+          <button id="btn-export-wp" class="btn-secondary full-width">Salin Backup</button>
+          <button id="btn-import-wp" class="btn-secondary full-width">Tempel Restore</button>
+        </div>
+        <textarea id="backup-json-area" rows="3" placeholder="Data JSON backup akan muncul di sini atau tempel JSON di sini lalu klik Tempel Restore..."></textarea>
       </div>
       <div id="waypoint-list" class="waypoint-list"></div>
     </div>
