@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ArahAlam - Navigasi GPS Offline</title>
+  <title>ArahAlam - Navigasi GPS</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="app-container">
-    <!-- Header -->
     <header class="top-bar">
       <div class="brand">
         <span class="brand-icon">🧭</span>
@@ -17,28 +17,29 @@
           <span id="gps-status" class="status-badge searching">Mencari Satelit...</span>
         </div>
       </div>
-      <button id="unit-toggle" class="btn-unit" title="Ganti Satuan Medan">
-        🏔️ Darat/Gunung
-      </button>
+      <div class="header-actions">
+        <button id="wakelock-toggle" class="btn-unit" title="Jaga Layar Menyala">💡 Layar</button>
+        <button id="unit-toggle" class="btn-unit" title="Ganti Satuan Medan">🏔️ Darat</button>
+      </div>
     </header>
 
-    <!-- Target Aktif Banner -->
+    <nav class="view-switcher">
+      <button id="tab-compass" class="switch-btn active">🧭 Kompas Panah</button>
+      <button id="tab-map" class="switch-btn">🗺️ Peta Online/Offline</button>
+    </nav>
+
     <section class="target-banner">
       <div class="target-info">
         <span class="label">TUJUAN AKTIF:</span>
         <strong id="active-target-name">Belum ada tujuan dipilih</strong>
         <small id="active-target-coords">-- , --</small>
       </div>
-      <button id="btn-clear-target" class="btn-icon-small hidden" title="Hentikan Navigasi">✕</button>
+      <button id="btn-clear-target" class="btn-icon-small hidden" title="Hapus Tujuan">✕</button>
     </section>
 
-    <!-- Area Kompas & Panah Utama -->
-    <main class="compass-section">
+    <main id="view-compass" class="compass-section">
       <div class="compass-wrapper">
-        <!-- Penanda Atas (Arah Hadap HP) -->
         <div class="lubber-line">▼</div>
-
-        <!-- Dial Kompas Berputar -->
         <div id="compass-dial" class="compass-dial">
           <span class="cardinal north">U</span>
           <span class="cardinal east">T</span>
@@ -46,40 +47,50 @@
           <span class="cardinal west">B</span>
           <div class="compass-ring"></div>
         </div>
-
         <!-- Panah Penunjuk Titik Tujuan -->
         <div id="target-arrow-wrapper" class="target-arrow-wrapper hidden">
           <div class="target-arrow"></div>
         </div>
-
         <!-- Titik Tengah -->
         <div class="center-hub">
           <span id="heading-deg">0°</span>
         </div>
       </div>
-
-      <!-- Data Telemetri Utama -->
-      <div class="telemetry-grid">
-        <div class="tele-card primary">
-          <span class="tele-label">JARAK TUJUAN</span>
-          <span id="val-distance" class="tele-value">--</span>
-        </div>
-        <div class="tele-card">
-          <span class="tele-label">KECEPATAN</span>
-          <span id="val-speed" class="tele-value">0.0</span>
-        </div>
-        <div class="tele-card">
-          <span class="tele-label">ARAH TUJUAN</span>
-          <span id="val-bearing" class="tele-value">--°</span>
-        </div>
-        <div class="tele-card">
-          <span class="tele-label">KETINGGIAN</span>
-          <span id="val-altitude" class="tele-value">-- m</span>
-        </div>
-      </div>
     </main>
 
-    <!-- Koordinat Saat Ini -->
+    <section id="view-map" class="map-section hidden">
+      <div id="map"></div>
+      <div class="map-overlay-controls">
+        <button id="btn-center-me" class="map-ctrl-btn" title="Posisi Saya">🎯</button>
+        <button id="btn-layer-toggle" class="map-ctrl-btn" title="Ganti Peta/Satelit">🛰️</button>
+        <button id="btn-download-offline" class="map-ctrl-btn offline-btn" title="Simpan Area Offline">📥 Offline</button>
+        <button id="btn-toggle-track" class="map-ctrl-btn track-btn" title="Mulai/Stop Rekam Jejak">⏺️ Rekam</button>
+        <button id="btn-clear-track" class="map-ctrl-btn" title="Hapus Jejak Tersimpan">🧹</button>
+      </div>
+      <div id="track-info-badge" class="track-badge">Jejak: 0 m (0 ttk)</div>
+      <div id="offline-progress" class="offline-toast hidden">Menyiapkan peta offline...</div>
+    </section>
+
+    <!-- Data Telemetri Utama -->
+    <div class="telemetry-grid">
+      <div class="tele-card primary">
+        <span class="tele-label">JARAK TUJUAN</span>
+        <span id="val-distance" class="tele-value">--</span>
+      </div>
+      <div class="tele-card">
+        <span class="tele-label">KECEPATAN</span>
+        <span id="val-speed" class="tele-value">0.0</span>
+      </div>
+      <div class="tele-card">
+        <span class="tele-label">ARAH TUJUAN</span>
+        <span id="val-bearing" class="tele-value">--°</span>
+      </div>
+      <div class="tele-card">
+        <span class="tele-label">KETINGGIAN</span>
+        <span id="val-altitude" class="tele-value">-- m</span>
+      </div>
+    </div>
+
     <section class="current-pos-bar">
       <div>
         <span class="label">POSISI ANDA SAAT INI</span>
@@ -89,9 +100,8 @@
       <button id="btn-share-pos" class="btn-secondary">Bagikan</button>
     </section>
 
-    <!-- Tombol Aksi Utama -->
     <footer class="action-bar">
-      <button id="btn-save-spot" class="btn-primary">📍 Tandai Lokasi Ini</button>
+      <button id="btn-save-spot" class="btn-primary">📍 Tandai Lokasi</button>
       <button id="btn-open-waypoints" class="btn-secondary">📋 Daftar Titik (<span id="wp-count">0</span>)</button>
     </footer>
   </div>
@@ -103,37 +113,33 @@
         <h2>Daftar Titik Lokasi</h2>
         <button id="btn-close-modal" class="btn-close">✕</button>
       </div>
-
-      <!-- Form Input Manual -->
       <div class="manual-input-box">
         <h3>+ Tambah Koordinat Manual</h3>
-        <input type="text" id="input-wp-name" placeholder="Nama lokasi (cth: Karang Tengah / Pos 3)" />
+        <input type="text" id="input-wp-name" placeholder="Nama lokasi (cth: Pos 2 / Karang)" />
         <div class="coord-inputs">
-          <input type="number" step="any" id="input-wp-lat" placeholder="Latitude (-6.2000)" />
-          <input type="number" step="any" id="input-wp-lon" placeholder="Longitude (106.8166)" />
+          <input type="number" step="any" id="input-wp-lat" placeholder="Latitude (-6.8000)" />
+          <input type="number" step="any" id="input-wp-lon" placeholder="Longitude (110.5800)" />
         </div>
         <button id="btn-add-manual" class="btn-primary full-width">Simpan Titik Manual</button>
       </div>
-
-      <!-- Daftar Tersimpan -->
       <div id="waypoint-list" class="waypoint-list"></div>
     </div>
   </div>
 
-  <!-- Modal Simpan Lokasi Saat Ini -->
+  <!-- Modal Simpan Lokasi -->
   <div id="modal-save-current" class="modal hidden">
     <div class="modal-content small-modal">
       <div class="modal-header">
-        <h2>Tandai Lokasi Saat Ini</h2>
+        <h2 id="modal-save-title">Tandai Lokasi</h2>
         <button id="btn-close-save" class="btn-close">✕</button>
       </div>
       <p id="save-preview-coords" class="preview-coords"></p>
-      <input type="text" id="input-current-name" placeholder="Beri nama titik (cth: Spot Kakap / Parkir)" />
+      <input type="text" id="input-current-name" placeholder="Beri nama titik" />
       <button id="btn-confirm-save" class="btn-primary full-width">Simpan Lokasi</button>
     </div>
   </div>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
-
