@@ -1,17 +1,36 @@
-// State Aplikasi
-let currentPos = null; // { lat, lon, accuracy, speed, altitude }
+let currentPos = null;
 let rawFilteredPos = null;
-let deviceHeading = 0; // Arah kompas HP (0-360)
-let activeTarget = null; // { id, name, lat, lon }
-let isMarineMode = false; // false = Darat/Gunung (km, km/j), true = Laut (NM, knot)
+let deviceHeading = 0;
+let smoothedHeading = null;
+let activeTarget = null;
+let isMarineMode = false;
 let waypoints = JSON.parse(localStorage.getItem('arahalam_waypoints')) || [];
+let pendingSaveCoords = null;
 
-// Elemen DOM
+// State Rekam Jejak
+let isRecordingTrack = false;
+let trackPoints = JSON.parse(localStorage.getItem('arahalam_track_points')) || [];
+let trackPolyline = null;
+
+// State Peta
+let map = null;
+let tileLayer = null;
+let isSatelliteLayer = false;
+let userMarker = null;
+let userAccuracyCircle = null;
+let targetLine = null;
+let waypointMarkers = [];
+
 const gpsStatusEl = document.getElementById('gps-status');
 const unitToggleBtn = document.getElementById('unit-toggle');
 const activeTargetNameEl = document.getElementById('active-target-name');
 const activeTargetCoordsEl = document.getElementById('active-target-coords');
 const btnClearTarget = document.getElementById('btn-clear-target');
+
+const tabCompass = document.getElementById('tab-compass');
+const tabMap = document.getElementById('tab-map');
+const viewCompass = document.getElementById('view-compass');
+const viewMap = document.getElementById('view-map');
 
 const compassDialEl = document.getElementById('compass-dial');
 const targetArrowWrapperEl = document.getElementById('target-arrow-wrapper');
@@ -26,12 +45,350 @@ const currentCoordsEl = document.getElementById('current-coords');
 const gpsAccuracyEl = document.getElementById('gps-accuracy');
 const wpCountEl = document.getElementById('wp-count');
 
-// Inisialisasi Awal
+const btnToggleTrack = document.getElementById('btn-toggle-track');
+const btnClearTrack = document.getElementById('btn-clear-track');
+const trackInfoBadge = document.getElementById('track-info-badge');
+
 updateWaypointCount();
+updateTrackUI();
 startGPS();
 startCompass();
 
-// 1. Pelacakan GPS Satelit Real-time dengan Filter Drift & Akurasi
+// Cache Tile Peta Offline via IndexedDB
+const TILE_DB_NAME = 'ArahAlamOfflineTiles';
+const TILE_STORE_NAME = 'tiles';
+
+function openTileDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(TILE_DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(TILE_STORE_NAME);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function getCachedTile(key) {
+  try {
+    const db = await openTileDB();
+    return new Promise((resolve) => {
+      const tx = db.transaction(TILE_STORE_NAME, 'readonly');
+      const req = tx.objectStore(TILE_STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function saveCachedTile(key, blob) {
+  try {
+    const db = await openTileDB();
+    const tx = db.transaction(TILE_STORE_NAME, 'readwrite');
+    tx.objectStore(TILE_STORE_NAME).put(blob, key);
+  } catch {}
+}
+
+const OfflineCacheTileLayer = L.TileLayer.extend({
+  createTile: function (coords, done) {
+    const tile = document.createElement('img');
+    tile.crossOrigin = 'anonymous';
+    const url = this.getTileUrl(coords);
+    const cacheKey = `${isSatelliteLayer ? 'sat' : 'osm'}_${coords.z}_${coords.x}_${coords.y}`;
+
+    getCachedTile(cacheKey).then((cachedBlob) => {
+      if (cachedBlob) {
+        tile.src = URL.createObjectURL(cachedBlob);
+        done(null, tile);
+      } else {
+        fetch(url)
+          .then((res) => {
+            if (!res.ok) throw new Error('Tile fetch failed');
+            return res.blob();
+          })
+          .then((blob) => {
+            saveCachedTile(cacheKey, blob);
+            tile.src = URL.createObjectURL(blob);
+            done(null, tile);
+          })
+          .catch(() => {
+            tile.src =
+              'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="%23101820"/><path d="M256 0H0v256" fill="none" stroke="%231f2e3d" stroke-width="1"/><text x="50%" y="50%" fill="%23465c73" font-size="11" font-family="sans-serif" text-anchor="middle">Offline Area</text></svg>';
+            done(null, tile);
+          });
+      }
+    });
+
+    return tile;
+  }
+});
+
+function initMap() {
+  if (map) {
+    setTimeout(() => {
+      map.invalidateSize();
+      updateTrackUI();
+    }, 100);
+    return;
+  }
+
+  const startLat = currentPos ? currentPos.lat : -6.800000;
+  const startLon = currentPos ? currentPos.lon : 110.580000;
+
+  map = L.map('map', {
+    zoomControl: false,
+    attributionControl: false
+  }).setView([startLat, startLon], 15);
+
+  setMapBaseLayer(false);
+
+  map.on('click', (e) => {
+    pendingSaveCoords = { lat: e.latlng.lat, lon: e.latlng.lng };
+    document.getElementById('modal-save-title').textContent = 'Tandai Titik dari Peta';
+    document.getElementById('save-preview-coords').textContent =
+      `Koordinat Peta: ${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+    document.getElementById('input-current-name').value = `Titik Peta #${waypoints.length + 1}`;
+    document.getElementById('modal-save-current').classList.remove('hidden');
+  });
+
+  renderMapWaypoints();
+  updateMapPosition(true);
+  updateTrackUI();
+}
+
+function setMapBaseLayer(satellite) {
+  isSatelliteLayer = satellite;
+  if (tileLayer) map.removeLayer(tileLayer);
+
+  const url = satellite
+    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+    : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+  tileLayer = new OfflineCacheTileLayer(url, { maxZoom: 18 }).addTo(map);
+}
+
+function updateMapPosition(centerMap = false) {
+  if (!map || !currentPos) return;
+  const latlng = [currentPos.lat, currentPos.lon];
+
+  if (!userMarker) {
+    const userIcon = L.divIcon({
+      className: 'custom-user-pin',
+      html: '<div style="width:16px;height:16px;background:#00e676;border:3px solid #fff;border-radius:50%;box-shadow:0 0 10px #00e676;"></div>',
+      iconSize: [16, 16],
+      iconAnchor: [8, 8]
+    });
+    userMarker = L.marker(latlng, { icon: userIcon }).addTo(map);
+    userAccuracyCircle = L.circle(latlng, {
+      radius: currentPos.accuracy,
+      color: '#00e676',
+      fillColor: '#00e676',
+      fillOpacity: 0.12,
+      weight: 1
+    }).addTo(map);
+  } else {
+    userMarker.setLatLng(latlng);
+    userAccuracyCircle.setLatLng(latlng);
+    userAccuracyCircle.setRadius(currentPos.accuracy);
+  }
+
+  if (centerMap) {
+    map.setView(latlng, map.getZoom());
+  }
+
+  updateTargetLineOnMap();
+}
+
+function renderMapWaypoints() {
+  if (!map) return;
+  waypointMarkers.forEach((m) => map.removeLayer(m));
+  waypointMarkers = [];
+
+  waypoints.forEach((wp) => {
+    const marker = L.marker([wp.lat, wp.lon]).addTo(map);
+    marker.bindPopup(`<b>${wp.name}</b><br><small>${wp.lat.toFixed(5)}, ${wp.lon.toFixed(5)}</small>`);
+    marker.on('click', () => setActiveTarget(wp));
+    waypointMarkers.push(marker);
+  });
+}
+
+function updateTargetLineOnMap() {
+  if (!map) return;
+  if (targetLine) {
+    map.removeLayer(targetLine);
+    targetLine = null;
+  }
+  if (currentPos && activeTarget) {
+    targetLine = L.polyline(
+      [
+        [currentPos.lat, currentPos.lon],
+        [activeTarget.lat, activeTarget.lon]
+      ],
+      {
+        color: '#00e676',
+        weight: 3,
+        dashArray: '8, 8'
+      }
+    ).addTo(map);
+  }
+}
+
+document.getElementById('btn-download-offline').addEventListener('click', async () => {
+  if (!map) return;
+  const toast = document.getElementById('offline-progress');
+  toast.classList.remove('hidden');
+  toast.textContent = 'Menyiapkan unduhan peta offline...';
+
+  const center = map.getCenter();
+  const zoomLevels = [13, 14, 15, 16];
+  const urlsToCache = [];
+
+  zoomLevels.forEach((z) => {
+    const n = Math.pow(2, z);
+    const centerX = Math.floor(((center.lng + 180) / 360) * n);
+    const latRad = (center.lat * Math.PI) / 180;
+    const centerY = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+    const radius = z <= 14 ? 2 : 3;
+
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dy = -radius; dy <= radius; dy++) {
+        const x = centerX + dx;
+        const y = centerY + dy;
+        const url = isSatelliteLayer
+          ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`
+          : `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+        const key = `${isSatelliteLayer ? 'sat' : 'osm'}_${z}_${x}_${y}`;
+        urlsToCache.push({ url, key });
+      }
+    }
+  });
+
+  let saved = 0;
+  for (const item of urlsToCache) {
+    try {
+      const existing = await getCachedTile(item.key);
+      if (!existing) {
+        const res = await fetch(item.url);
+        if (res.ok) {
+          const blob = await res.blob();
+          await saveCachedTile(item.key, blob);
+        }
+      }
+      saved++;
+      toast.textContent = `Menyimpan peta offline: ${saved}/${urlsToCache.length}`;
+    } catch {}
+  }
+
+  toast.textContent = `Selesai! ${saved} petak peta tersimpan offline.`;
+  setTimeout(() => toast.classList.add('hidden'), 3000);
+});
+
+tabCompass.addEventListener('click', () => {
+  tabCompass.classList.add('active');
+  tabMap.classList.remove('active');
+  viewCompass.classList.remove('hidden');
+  viewMap.classList.add('hidden');
+});
+
+tabMap.addEventListener('click', () => {
+  tabMap.classList.add('active');
+  tabCompass.classList.remove('active');
+  viewMap.classList.remove('hidden');
+  viewCompass.classList.add('hidden');
+  initMap();
+});
+
+document.getElementById('btn-center-me').addEventListener('click', () => {
+  if (currentPos && map) {
+    map.setView([currentPos.lat, currentPos.lon], 16);
+  }
+});
+
+document.getElementById('btn-layer-toggle').addEventListener('click', () => {
+  setMapBaseLayer(!isSatelliteLayer);
+  document.getElementById('btn-layer-toggle').textContent = isSatelliteLayer ? '🗺️' : '🛰️';
+});
+
+// Rekam Jejak Jalur (Track Recording)
+function saveTrackToStorage() {
+  localStorage.setItem('arahalam_track_points', JSON.stringify(trackPoints));
+  updateTrackUI();
+}
+
+function getTrackDistanceMeters() {
+  if (trackPoints.length < 2) return 0;
+  let total = 0;
+  for (let i = 1; i < trackPoints.length; i++) {
+    total += calculateDistance(
+      trackPoints[i - 1].lat,
+      trackPoints[i - 1].lon,
+      trackPoints[i].lat,
+      trackPoints[i].lon
+    );
+  }
+  return total;
+}
+
+function updateTrackUI() {
+  const distM = getTrackDistanceMeters();
+  const distText = isMarineMode
+    ? (distM / 1852 < 0.1 ? `${Math.round(distM)} m` : `${(distM / 1852).toFixed(2)} NM`)
+    : (distM < 1000 ? `${Math.round(distM)} m` : `${(distM / 1000).toFixed(2)} km`);
+
+  if (trackInfoBadge) {
+    trackInfoBadge.textContent = `Jejak: ${distText} (${trackPoints.length} ttk)`;
+  }
+
+  if (!map) return;
+  if (trackPolyline) {
+    map.removeLayer(trackPolyline);
+    trackPolyline = null;
+  }
+  if (trackPoints.length >= 2) {
+    const latlngs = trackPoints.map((p) => [p.lat, p.lon]);
+    trackPolyline = L.polyline(latlngs, {
+      color: '#00e5ff',
+      weight: 3.5,
+      opacity: 0.9
+    }).addTo(map);
+  }
+}
+
+function recordTrackPoint(pos) {
+  if (!isRecordingTrack || !pos || pos.accuracy > 40) return;
+
+  if (trackPoints.length === 0) {
+    trackPoints.push({ lat: pos.lat, lon: pos.lon, ts: Date.now() });
+    saveTrackToStorage();
+    return;
+  }
+
+  const last = trackPoints[trackPoints.length - 1];
+  if (calculateDistance(last.lat, last.lon, pos.lat, pos.lon) >= 4) {
+    trackPoints.push({ lat: pos.lat, lon: pos.lon, ts: Date.now() });
+    saveTrackToStorage();
+  }
+}
+
+if (btnToggleTrack) {
+  btnToggleTrack.addEventListener('click', () => {
+    isRecordingTrack = !isRecordingTrack;
+    btnToggleTrack.textContent = isRecordingTrack ? '⏹️ Stop' : '⏺️ Rekam';
+    btnToggleTrack.classList.toggle('recording', isRecordingTrack);
+    if (isRecordingTrack && currentPos) {
+      recordTrackPoint(currentPos);
+    }
+  });
+}
+
+if (btnClearTrack) {
+  btnClearTrack.addEventListener('click', () => {
+    trackPoints = [];
+    saveTrackToStorage();
+  });
+}
+
+// GPS Anti-Drift & Anti-Speed-Noise
 function startGPS() {
   if (!('geolocation' in navigator)) {
     currentCoordsEl.textContent = 'Perangkat tidak mendukung GPS';
@@ -43,36 +400,29 @@ function startGPS() {
       const { latitude, longitude, accuracy, speed, altitude } = pos.coords;
       const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 999;
 
-      // Tolak pembacaan sangat melenceng jika sudah punya posisi yang jauh lebih akurat
       if (currentPos && acc > 35 && acc > currentPos.accuracy * 2) {
         gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(acc)} m (difilter)`;
         return;
       }
 
       let cleanSpeedMs = typeof speed === 'number' && speed >= 0 ? speed : 0;
+      const isFirstFix = !rawFilteredPos;
 
-      if (!rawFilteredPos) {
+      if (isFirstFix) {
         rawFilteredPos = { lat: latitude, lon: longitude };
         currentPos = {
           lat: latitude,
           lon: longitude,
           accuracy: acc,
-          speed: cleanSpeedMs < 0.6 ? 0 : cleanSpeedMs,
-          altitude: altitude
+          speed: cleanSpeedMs < 0.65 ? 0 : cleanSpeedMs,
+          altitude: altitude,
+          _lastTs: pos.timestamp
         };
       } else {
-        const movedMeters = calculateDistance(
-          rawFilteredPos.lat,
-          rawFilteredPos.lon,
-          latitude,
-          longitude
-        );
-
-        // Ambang batas gerak: jika pergeseran lebih kecil dari setengah akurasi (atau < 2.5m), anggap diam
+        const movedMeters = calculateDistance(rawFilteredPos.lat, rawFilteredPos.lon, latitude, longitude);
         const jitterThreshold = Math.max(2.5, Math.min(acc * 0.45, 12));
 
         if (movedMeters < jitterThreshold && cleanSpeedMs < 1.2) {
-          // Pertahankan koordinat agar tidak merayap saat diam, perbarui akurasi & altitude saja
           currentPos = {
             ...currentPos,
             accuracy: acc,
@@ -80,12 +430,10 @@ function startGPS() {
             altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude
           };
         } else {
-          // Haluskan koordinat dengan bobot lebih besar saat akurasi bagus
           const alpha = acc <= 10 ? 0.45 : acc <= 20 ? 0.3 : 0.15;
-          rawFilteredPos.lat = rawFilteredPos.lat + alpha * (latitude - rawFilteredPos.lat);
-          rawFilteredPos.lon = rawFilteredPos.lon + alpha * (longitude - rawFilteredPos.lon);
+          rawFilteredPos.lat += alpha * (latitude - rawFilteredPos.lat);
+          rawFilteredPos.lon += alpha * (longitude - rawFilteredPos.lon);
 
-          // Jika browser tidak memberi speed valid, hitung estimasi kecepatan dari jarak & waktu
           if ((speed === null || speed === undefined || speed <= 0) && currentPos._lastTs) {
             const dtSec = (pos.timestamp - currentPos._lastTs) / 1000;
             if (dtSec > 0.3 && dtSec < 10) {
@@ -94,10 +442,7 @@ function startGPS() {
             }
           }
 
-          // Redam noise kecepatan rendah (< 0.65 m/s ≈ 2.3 km/jam)
-          if (cleanSpeedMs < 0.65) {
-            cleanSpeedMs = 0;
-          }
+          if (cleanSpeedMs < 0.65) cleanSpeedMs = 0;
 
           currentPos = {
             lat: rawFilteredPos.lat,
@@ -108,10 +453,6 @@ function startGPS() {
             _lastTs: pos.timestamp
           };
         }
-
-        if (!currentPos._lastTs) {
-          currentPos._lastTs = pos.timestamp;
-        }
       }
 
       gpsStatusEl.textContent = acc <= 15 ? 'Satelit Akurat' : 'Satelit Terkunci';
@@ -120,22 +461,20 @@ function startGPS() {
       currentCoordsEl.textContent = `${currentPos.lat.toFixed(6)}, ${currentPos.lon.toFixed(6)}`;
       gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.accuracy)} m`;
 
+      recordTrackPoint(currentPos);
       updateTelemetry();
+      updateMapPosition(isFirstFix);
     },
     (err) => {
       gpsStatusEl.textContent = 'Sinyal Lemah / Cek Izin GPS';
       gpsStatusEl.className = 'status-badge searching';
       console.warn('GPS Error:', err.message);
     },
-    {
-      enableHighAccuracy: true,
-      maximumAge: 0,
-      timeout: 15000
-    }
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
   );
 }
 
-// 2. Sensor Kompas HP (Magnetometer)
+// Kompas Halus
 function startCompass() {
   const handleOrientation = (event) => {
     let heading = null;
@@ -146,7 +485,14 @@ function startCompass() {
     }
 
     if (heading !== null && !isNaN(heading)) {
-      deviceHeading = (heading + 360) % 360;
+      const norm = (heading + 360) % 360;
+      if (smoothedHeading === null) {
+        smoothedHeading = norm;
+      } else {
+        let diff = ((norm - smoothedHeading + 540) % 360) - 180;
+        smoothedHeading = (smoothedHeading + 0.2 * diff + 360) % 360;
+      }
+      deviceHeading = smoothedHeading;
       compassDialEl.style.transform = `rotate(${-deviceHeading}deg)`;
       headingDegEl.textContent = `${Math.round(deviceHeading)}°`;
       updateArrowDirection();
@@ -159,9 +505,8 @@ function startCompass() {
   window.addEventListener('deviceorientation', handleOrientation, true);
 }
 
-// 3. Perhitungan Matematika Navigasi (Haversine & Bearing)
 function calculateDistance(lat1, lon1, lat2, lon2) {
-  const R = 6371000; // Radius bumi dalam meter
+  const R = 6371000;
   const toRad = (deg) => (deg * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);
@@ -169,8 +514,7 @@ function calculateDistance(lat1, lon1, lat2, lon2) {
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
     Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c; // hasil dalam meter
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
 function calculateBearing(lat1, lon1, lat2, lon2) {
@@ -184,40 +528,21 @@ function calculateBearing(lat1, lon1, lat2, lon2) {
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
-// 4. Update Data Layar
 function updateTelemetry() {
   if (!currentPos) return;
 
-  // Kecepatan
-  if (isMarineMode) {
-    const knots = currentPos.speed * 1.94384;
-    valSpeedEl.textContent = `${knots.toFixed(1)} knot`;
-  } else {
-    const kmh = currentPos.speed * 3.6;
-    valSpeedEl.textContent = `${kmh.toFixed(1)} km/j`;
-  }
+  valSpeedEl.textContent = isMarineMode
+    ? `${(currentPos.speed * 1.94384).toFixed(1)} knot`
+    : `${(currentPos.speed * 3.6).toFixed(1)} km/j`;
 
-  // Ketinggian (MDPL)
-  if (currentPos.altitude !== null && currentPos.altitude !== undefined) {
-    valAltitudeEl.textContent = `${Math.round(currentPos.altitude)} mdpl`;
-  } else {
-    valAltitudeEl.textContent = `-- mdpl`;
-  }
+  valAltitudeEl.textContent =
+    currentPos.altitude !== null && currentPos.altitude !== undefined
+      ? `${Math.round(currentPos.altitude)} mdpl`
+      : '-- mdpl';
 
-  // Jarak & Arah ke Target Aktif
   if (activeTarget) {
-    const distMeters = calculateDistance(
-      currentPos.lat,
-      currentPos.lon,
-      activeTarget.lat,
-      activeTarget.lon
-    );
-    const bearing = calculateBearing(
-      currentPos.lat,
-      currentPos.lon,
-      activeTarget.lat,
-      activeTarget.lon
-    );
+    const distMeters = calculateDistance(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
+    const bearing = calculateBearing(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
 
     valBearingEl.textContent = `${Math.round(bearing)}°`;
 
@@ -251,18 +576,48 @@ function updateArrowDirection(precomputedBearing = null) {
   targetArrowWrapperEl.style.transform = `rotate(${relativeAngle}deg)`;
 }
 
-// 5. Ganti Mode Medan (Darat/Gunung vs Laut)
 unitToggleBtn.addEventListener('click', () => {
   isMarineMode = !isMarineMode;
-  unitToggleBtn.textContent = isMarineMode ? '🌊 Mode Laut' : '🏔️ Darat/Gunung';
+  unitToggleBtn.textContent = isMarineMode ? '🌊 Laut' : '🏔️ Darat';
   updateTelemetry();
+  updateTrackUI();
 });
 
-// 6. Manajemen Waypoints (Simpan, Pilih, Hapus)
+// Layar Tetap Menyala
+let wakeLockSentinel = null;
+const wakeLockBtn = document.getElementById('wakelock-toggle');
+
+async function toggleWakeLock() {
+  if (!('wakeLock' in navigator)) {
+    alert('Perangkat belum mendukung Wake Lock otomatis.');
+    return;
+  }
+  try {
+    if (!wakeLockSentinel) {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      wakeLockBtn.textContent = '🔆 Nyala';
+      wakeLockSentinel.addEventListener('release', () => {
+        wakeLockSentinel = null;
+        wakeLockBtn.textContent = '💡 Layar';
+      });
+    } else {
+      await wakeLockSentinel.release();
+      wakeLockSentinel = null;
+      wakeLockBtn.textContent = '💡 Layar';
+    }
+  } catch (_) {}
+}
+
+if (wakeLockBtn) {
+  wakeLockBtn.addEventListener('click', toggleWakeLock);
+}
+
+// Waypoints
 function saveWaypointsToStorage() {
   localStorage.setItem('arahalam_waypoints', JSON.stringify(waypoints));
   updateWaypointCount();
   renderWaypointList();
+  renderMapWaypoints();
 }
 
 function updateWaypointCount() {
@@ -275,6 +630,7 @@ function setActiveTarget(wp) {
   activeTargetCoordsEl.textContent = `${wp.lat.toFixed(6)}, ${wp.lon.toFixed(6)}`;
   btnClearTarget.classList.remove('hidden');
   updateTelemetry();
+  updateTargetLineOnMap();
 }
 
 btnClearTarget.addEventListener('click', () => {
@@ -284,15 +640,17 @@ btnClearTarget.addEventListener('click', () => {
   btnClearTarget.classList.add('hidden');
   targetArrowWrapperEl.classList.add('hidden');
   updateTelemetry();
+  updateTargetLineOnMap();
 });
 
-// Modal Simpan Lokasi Saat Ini
 const modalSaveCurrent = document.getElementById('modal-save-current');
 document.getElementById('btn-save-spot').addEventListener('click', () => {
   if (!currentPos) {
     alert('Tunggu hingga sinyal GPS terkunci terlebih dahulu.');
     return;
   }
+  pendingSaveCoords = { lat: currentPos.lat, lon: currentPos.lon };
+  document.getElementById('modal-save-title').textContent = 'Tandai Lokasi Saat Ini';
   document.getElementById('save-preview-coords').textContent =
     `Koordinat: ${currentPos.lat.toFixed(6)}, ${currentPos.lon.toFixed(6)}`;
   document.getElementById('input-current-name').value = `Titik #${waypoints.length + 1}`;
@@ -301,21 +659,25 @@ document.getElementById('btn-save-spot').addEventListener('click', () => {
 
 document.getElementById('btn-close-save').addEventListener('click', () => {
   modalSaveCurrent.classList.add('hidden');
+  pendingSaveCoords = null;
 });
 
 document.getElementById('btn-confirm-save').addEventListener('click', () => {
+  if (!pendingSaveCoords) return;
   const name = document.getElementById('input-current-name').value.trim() || `Titik #${waypoints.length + 1}`;
-  waypoints.unshift({
+  const newWp = {
     id: Date.now(),
     name,
-    lat: currentPos.lat,
-    lon: currentPos.lon
-  });
+    lat: pendingSaveCoords.lat,
+    lon: pendingSaveCoords.lon
+  };
+  waypoints.unshift(newWp);
   saveWaypointsToStorage();
+  setActiveTarget(newWp);
   modalSaveCurrent.classList.add('hidden');
+  pendingSaveCoords = null;
 });
 
-// Modal Daftar Waypoints & Input Manual
 const modalWaypoints = document.getElementById('modal-waypoints');
 document.getElementById('btn-open-waypoints').addEventListener('click', () => {
   renderWaypointList();
@@ -332,7 +694,7 @@ document.getElementById('btn-add-manual').addEventListener('click', () => {
   const lon = parseFloat(document.getElementById('input-wp-lon').value);
 
   if (!name || isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-    alert('Masukkan nama lokasi serta angka Latitude (-90 s/d 90) dan Longitude (-180 s/d 180) yang valid.');
+    alert('Masukkan nama lokasi serta angka Latitude dan Longitude yang valid.');
     return;
   }
 
@@ -389,7 +751,6 @@ function renderWaypointList() {
   });
 }
 
-// 7. Bagikan Koordinat Saat Ini
 document.getElementById('btn-share-pos').addEventListener('click', async () => {
   if (!currentPos) {
     alert('Koordinat GPS belum tersedia.');
