@@ -21,8 +21,8 @@ jobs:
             -keyalg RSA \
             -keysize 2048 \
             -validity 10000 \
-            -storepass 0707ham \
-            -keypass 0707ham \
+            -storepass ArahAlamKey2026 \
+            -keypass ArahAlamKey2026 \
             -dname "CN=ArahAlam, OU=App, O=ArahAlam, L=ID, S=ID, C=ID"
 
           echo "=== BASE64 START ==="
