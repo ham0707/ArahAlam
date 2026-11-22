@@ -61,36 +61,32 @@ jobs:
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/arahalam-key.jks
-            cat << 'EOF' > configure_signing.py
-gradle_path = "android/app/build.gradle"
-with open(gradle_path, "r", encoding="utf-8") as f:
-    content = f.read()
-
-signing_snippet = """
-    signingConfigs {
-        release {
-            storeFile file("arahalam-key.jks")
-            storePassword System.getenv("STORE_PASSWORD") ?: ""
-            keyAlias System.getenv("KEY_ALIAS") ?: ""
-            keyPassword System.getenv("KEY_PASSWORD") ?: ""
-        }
-    }
-    buildTypes {
-        release {
-            signingConfig signingConfigs.release
-            minifyEnabled false
-            shrinkResources false
-        }
-    }
-"""
-
-if "android {" in content and "arahalam-key.jks" not in content:
-    content = content.replace("android {", "android {" + signing_snippet, 1)
-    with open(gradle_path, "w", encoding="utf-8") as f:
-        f.write(content)
+            cat << 'EOF' > apply_signing.py
+p = "android/app/build.gradle"
+s = open(p, "r", encoding="utf-8").read()
+block = (
+    "\n    signingConfigs {\n"
+    "        release {\n"
+    "            storeFile file(\"arahalam-key.jks\")\n"
+    "            storePassword System.getenv(\"STORE_PASSWORD\") ?: \"\"\n"
+    "            keyAlias System.getenv(\"KEY_ALIAS\") ?: \"\"\n"
+    "            keyPassword System.getenv(\"KEY_PASSWORD\") ?: \"\"\n"
+    "        }\n"
+    "    }\n"
+    "    buildTypes {\n"
+    "        release {\n"
+    "            signingConfig signingConfigs.release\n"
+    "            minifyEnabled false\n"
+    "            shrinkResources false\n"
+    "        }\n"
+    "    }\n"
+)
+if "android {" in s and "arahalam-key.jks" not in s:
+    s = s.replace("android {", "android {" + block, 1)
+    open(p, "w", encoding="utf-8").write(s)
 EOF
-            python3 configure_signing.py
-            rm -f configure_signing.py
+            python3 apply_signing.py
+            rm -f apply_signing.py
           fi
 
       - name: Build APK
