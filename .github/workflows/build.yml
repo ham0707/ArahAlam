@@ -45,8 +45,12 @@ jobs:
       - name: Sync Capacitor with www
         run: npx cap sync android
 
-      - name: Update Version Code
+      - name: Configure Version Code and Persistent Signing Key
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           RUN_NUM: ${{ github.run_number }}
         run: |
           GRADLE_FILE="android/app/build.gradle"
@@ -55,15 +59,55 @@ jobs:
             sed -i "s/versionName \"[^\"]*\"/versionName \"1.0.${RUN_NUM}\"/g" "$GRADLE_FILE"
           fi
 
-      - name: Build Debug APK
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/arahalam-key.jks
+            cat << 'EOF' > configure_signing.py
+gradle_path = "android/app/build.gradle"
+with open(gradle_path, "r", encoding="utf-8") as f:
+    content = f.read()
+
+signing_snippet = """
+    signingConfigs {
+        release {
+            storeFile file("arahalam-key.jks")
+            storePassword System.getenv("STORE_PASSWORD") ?: ""
+            keyAlias System.getenv("KEY_ALIAS") ?: ""
+            keyPassword System.getenv("KEY_PASSWORD") ?: ""
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+"""
+
+if "android {" in content and "arahalam-key.jks" not in content:
+    content = content.replace("android {", "android {" + signing_snippet, 1)
+    with open(gradle_path, "w", encoding="utf-8") as f:
+        f.write(content)
+EOF
+            python3 configure_signing.py
+            rm -f configure_signing.py
+          fi
+
+      - name: Build APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.STORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_ALIAS }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
+            ./gradlew assembleRelease
+          else
+            ./gradlew assembleDebug
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ArahAlam-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: ignore
