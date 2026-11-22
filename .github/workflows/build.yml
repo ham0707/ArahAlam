@@ -45,7 +45,7 @@ jobs:
       - name: Sync Capacitor with www
         run: npx cap sync android
 
-      - name: Configure Version Code and Signing Key
+      - name: Configure Version Code and Persistent Signing Key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -61,7 +61,21 @@ jobs:
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/arahalam-key.jks
-            sed -i '/android {/a \    signingConfigs {\n        release {\n            storeFile file("arahalam-key.jks")\n            storePassword System.getenv("STORE_PASSWORD") ?: ""\n            keyAlias System.getenv("KEY_ALIAS") ?: ""\n            keyPassword System.getenv("KEY_PASSWORD") ?: ""\n        }\n    }\n    buildTypes {\n        release {\n            signingConfig signingConfigs.release\n        }\n    }' "$GRADLE_FILE"
+            cat << 'EOF' >> "$GRADLE_FILE"
+
+          android.signingConfigs {
+              create("arahalamRelease") {
+                  storeFile = file("arahalam-key.jks")
+                  storePassword = System.getenv("STORE_PASSWORD")
+                  keyAlias = System.getenv("KEY_ALIAS")
+                  keyPassword = System.getenv("KEY_PASSWORD")
+              }
+          }
+
+          android.buildTypes.named("release") {
+              signingConfig = android.signingConfigs.getByName("arahalamRelease")
+          }
+          EOF
           fi
 
       - name: Build APK
@@ -81,4 +95,4 @@ jobs:
           path: |
             android/app/build/outputs/apk/release/app-release.apk
             android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: ignore
+          if-no-files-found: error
