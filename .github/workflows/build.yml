@@ -86,9 +86,7 @@ jobs:
 
           print("Manifest valid. Izin GPS berhasil ditambahkan.")
           PY
-          from pathlib import Path
-
-          path = Path("android/app/src/main/AndroidManifest.xml")
+          
           source = path.read_text()
 
           permissions = [
