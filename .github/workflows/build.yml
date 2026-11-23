@@ -50,7 +50,7 @@ jobs:
 
       - name: Sync Capacitor
         run: npx cap sync android
-      - name: Add GPS permissions
+     - name: Add GPS permissions
         run: |
           python3 - <<'PY'
           from pathlib import Path
