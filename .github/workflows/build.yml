@@ -87,25 +87,6 @@ jobs:
           print("Manifest valid. Izin GPS berhasil ditambahkan.")
           PY
           
-          source = path.read_text()
-
-          permissions = [
-              '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
-              '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />'
-          ]
-
-          for permission in permissions:
-              name = permission.split('"')[1]
-              if name not in source:
-                  position = source.find('>')
-                  source = source[:position + 1] + '\n' + permission + source[position + 1:]
-
-          path.write_text(source)
-          print("Izin GPS berhasil ditambahkan.")
-
-          if "ACCESS_FINE_LOCATION" not in source:
-              raise SystemExit("Izin GPS belum ditemukan.")
-          PY
       - name: Prepare release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
