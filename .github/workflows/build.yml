@@ -50,9 +50,42 @@ jobs:
 
       - name: Sync Capacitor
         run: npx cap sync android
-      - name: Add GPS permissions
+            - name: Add GPS permissions
         run: |
           python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          source = path.read_text()
+
+          match = re.search(r'<manifest\b[^>]*>', source)
+
+          if not match:
+              raise SystemExit("Tag manifest tidak ditemukan.")
+
+          permissions = [
+              '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+              '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />'
+          ]
+
+          additions = []
+
+          for permission in permissions:
+              name = permission.split('"')[1]
+              if name not in source:
+                  additions.append(permission)
+
+          if additions:
+              insert = "\n" + "\n".join(additions) + "\n"
+              source = source[:match.end()] + insert + source[match.end():]
+
+          ET.fromstring(source)
+          path.write_text(source)
+
+          print("Manifest valid. Izin GPS berhasil ditambahkan.")
+          PY
           from pathlib import Path
 
           path = Path("android/app/src/main/AndroidManifest.xml")
