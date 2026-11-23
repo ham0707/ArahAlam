@@ -1,12 +1,13 @@
-name: Build ArahAlam APK
+
+name: Build ArahAlam Release APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build-release:
     runs-on: ubuntu-latest
 
     steps:
@@ -21,78 +22,357 @@ jobs:
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: "temurin"
+          distribution: temurin
           java-version: "17"
 
-      - name: Install dependencies
-        run: npm install
-
-      - name: Initialize Android project if missing
-        run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
-
-      - name: Ensure GPS permissions in AndroidManifest.xml
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            if ! grep -q "ACCESS_FINE_LOCATION" "$MANIFEST"; then
-              sed -i '/<manifest/a \    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />' "$MANIFEST"
-            fi
-          fi
-
-      - name: Sync Capacitor with www
-        run: npx cap sync android
-
-      - name: Configure Version Code and Persistent Signing Key
+      - name: Check GitHub Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          RUN_NUM: ${{ github.run_number }}
         run: |
-          GRADLE_FILE="android/app/build.gradle"
-          if [ -f "$GRADLE_FILE" ]; then
-            sed -i "s/versionCode [0-9]\+/versionCode ${RUN_NUM}/g" "$GRADLE_FILE"
-            sed -i "s/versionName \"[^\"]*\"/versionName \"1.0.${RUN_NUM}\"/g" "$GRADLE_FILE"
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name belum tersedia"
+              exit 1
+            fi
+          done
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Create Android project
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
           fi
 
-          MISSING=""
-          [ -z "$KEYSTORE_BASE64" ] && MISSING="$MISSING KEYSTORE_BASE64"
-          [ -z "$STORE_PASSWORD" ] && MISSING="$MISSING STORE_PASSWORD"
-          [ -z "$KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
-          [ -z "$KEY_PASSWORD" ] && MISSING="$MISSING KEY_PASSWORD"
+      - name: Sync Capacitor
+        run: npx cap sync android
 
-          if [ -z "$MISSING" ]; then
-            echo "Semua secrets keystore lengkap. Menyiapkan signing release..."
-            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/arahalam-key.jks
-            printf '\nandroid {\n    signingConfigs {\n        create("release") {\n            storeFile = file("arahalam-key.jks")\n            storePassword = System.getenv("STORE_PASSWORD")\n            keyAlias = System.getenv("KEY_ALIAS")\n            keyPassword = System.getenv("KEY_PASSWORD")\n        }\n    }\n    buildTypes {\n        getByName("release") {\n            signingConfig = signingConfigs.getByName("release")\n            isMinifyEnabled = false\n            isShrinkResources = false\n        }\n    }\n}\n' >> "$GRADLE_FILE"
-          else
-            echo "Peringatan: secret berikut kosong atau belum terbaca:$MISSING"
-          fi
-
-      - name: Build APK
+      - name: Prepare release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/arahalam-release.jks
+
+          if [ ! -s android/app/arahalam-release.jks ]; then
+            echo "::error::Keystore gagal dibuat"
+            exit 1
+          fi
+
+          keytool -list \
+            -keystore android/app/arahalam-release.jks \
+            -storepass "$STORE_PASSWORD" \
+            -alias "$KEY_ALIAS" >/dev/null
+
+          echo "Keystore berhasil divalidasi."
+
+      - name: Configure Gradle signing
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          groovy = Path("android/app/build.gradle")
+          kotlin = Path("android/app/build.gradle.kts")
+
+          if groovy.exists():
+              path = groovy
+              is_kotlin = False
+          elif kotlin.exists():
+              path = kotlin
+              is_kotlin = True
+          else:
+              raise SystemExit("File Gradle aplikasi tidak ditemukan")
+
+          source = path.read_text()
+
+          if "signingConfigs" in source and "arahalam-release.jks" in source:
+              raise SystemExit("Signing sudah dikonfigurasi. Periksa konfigurasi Gradle.")
+
+          android_match = re.search(r'\bandroid\s*\{', source)
+          if not android_match:
+              raise SystemExit("Blok android tidak ditemukan")
+
+          if is_kotlin:
+              signing = '''
+              signingConfigs {
+                  create("release") {
+                      storeFile = file("arahalam-release.jks")
+                      storePassword = System.getenv("STORE_PASSWORD")
+                      keyAlias = System.getenv("KEY_ALIAS")
+                      keyPassword = System.getenv("KEY_PASSWORD")
+                  }
+              }
+              '''
+              release_pattern = r'getByName\s*\(\s*"release"\s*\)\s*\{'
+              setting = 'signingConfig = signingConfigs.getByName("release")'
+          else:
+              signing = '''
+              signingConfigs {
+                  release {
+                      storeFile file("arahalam-release.jks")
+                      storePassword System.getenv("STORE_PASSWORD")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword System.getenv("KEY_PASSWORD")
+                  }
+              }
+              '''
+              release_pattern = r'release\s*\{'
+              setting = 'signingConfig signingConfigs.release'
+
+          source = source[:android_match.end()] + signing + source[android_match.end():]
+
+          build_match = re.search(r'\bbuildTypes\s*\{', source)
+          if not build_match:
+              raise SystemExit("Blok buildTypes tidak ditemukan")
+
+          release_match = re.search(release_pattern, source[build_match.end():])
+          if not release_match:
+              raise SystemExit("Konfigurasi buildTypes release tidak ditemukan")
+
+          start = build_match.end() + release_match.end() - 1
+          depth = 0
+          end = None
+
+          for i in range(start, len(source)):
+              if source[i] == "{":
+                  depth += 1
+              elif source[i] == "}":
+                  depth -= 1
+                  if depth == 0:
+                      end = i
+                      break
+
+          if end is None:
+              raise SystemExit("Blok release tidak lengkap")
+
+          source = source[:end] + "\n    " + setting + "\n" + source[end:]
+          path.write_text(source)
+
+          print("Signing Release berhasil dikonfigurasi.")
+          PY
+
+      - name: Build Release APK
+        env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            ./gradlew assembleRelease
-          else
-            ./gradlew assembleDebug
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Verify Release APK
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "::error::app-release.apk tidak ditemukan"
+            exit 1
           fi
 
-      - name: Upload APK Artifact
+          echo "APK Release berhasil dibuat."
+          ls -lh "$APK"
+
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: ArahAlam-APK
-          path: |
-            android/app/build/outputs/apk/release/app-release.apk
-            android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: ignore
+          name: ArahAlam-Release-APK
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+name: Build ArahAlam Release APK
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Check GitHub Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name belum tersedia"
+              exit 1
+            fi
+          done
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Create Android project
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+      - name: Sync Capacitor
+        run: npx cap sync android
+
+      - name: Prepare release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/arahalam-release.jks
+
+          if [ ! -s android/app/arahalam-release.jks ]; then
+            echo "::error::Keystore gagal dibuat"
+            exit 1
+          fi
+
+          keytool -list \
+            -keystore android/app/arahalam-release.jks \
+            -storepass "$STORE_PASSWORD" \
+            -alias "$KEY_ALIAS" >/dev/null
+
+          echo "Keystore berhasil divalidasi."
+
+      - name: Configure Gradle signing
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          groovy = Path("android/app/build.gradle")
+          kotlin = Path("android/app/build.gradle.kts")
+
+          if groovy.exists():
+              path = groovy
+              is_kotlin = False
+          elif kotlin.exists():
+              path = kotlin
+              is_kotlin = True
+          else:
+              raise SystemExit("File Gradle aplikasi tidak ditemukan")
+
+          source = path.read_text()
+
+          if "signingConfigs" in source and "arahalam-release.jks" in source:
+              raise SystemExit("Signing sudah dikonfigurasi. Periksa konfigurasi Gradle.")
+
+          android_match = re.search(r'\bandroid\s*\{', source)
+          if not android_match:
+              raise SystemExit("Blok android tidak ditemukan")
+
+          if is_kotlin:
+              signing = '''
+              signingConfigs {
+                  create("release") {
+                      storeFile = file("arahalam-release.jks")
+                      storePassword = System.getenv("STORE_PASSWORD")
+                      keyAlias = System.getenv("KEY_ALIAS")
+                      keyPassword = System.getenv("KEY_PASSWORD")
+                  }
+              }
+              '''
+              release_pattern = r'getByName\s*\(\s*"release"\s*\)\s*\{'
+              setting = 'signingConfig = signingConfigs.getByName("release")'
+          else:
+              signing = '''
+              signingConfigs {
+                  release {
+                      storeFile file("arahalam-release.jks")
+                      storePassword System.getenv("STORE_PASSWORD")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword System.getenv("KEY_PASSWORD")
+                  }
+              }
+              '''
+              release_pattern = r'release\s*\{'
+              setting = 'signingConfig signingConfigs.release'
+
+          source = source[:android_match.end()] + signing + source[android_match.end():]
+
+          build_match = re.search(r'\bbuildTypes\s*\{', source)
+          if not build_match:
+              raise SystemExit("Blok buildTypes tidak ditemukan")
+
+          release_match = re.search(release_pattern, source[build_match.end():])
+          if not release_match:
+              raise SystemExit("Konfigurasi buildTypes release tidak ditemukan")
+
+          start = build_match.end() + release_match.end() - 1
+          depth = 0
+          end = None
+
+          for i in range(start, len(source)):
+              if source[i] == "{":
+                  depth += 1
+              elif source[i] == "}":
+                  depth -= 1
+                  if depth == 0:
+                      end = i
+                      break
+
+          if end is None:
+              raise SystemExit("Blok release tidak lengkap")
+
+          source = source[:end] + "\n    " + setting + "\n" + source[end:]
+          path.write_text(source)
+
+          print("Signing Release berhasil dikonfigurasi.")
+          PY
+
+      - name: Build Release APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Verify Release APK
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "::error::app-release.apk tidak ditemukan"
+            exit 1
+          fi
+
+          echo "APK Release berhasil dibuat."
+          ls -lh "$APK"
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArahAlam-Release-APK
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
