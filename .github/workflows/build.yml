@@ -25,6 +25,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      
       - name: Check GitHub Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -39,7 +40,9 @@ jobs:
             fi
           done
 
-      
+      - name: Install dependencies
+        run: npm install
+
       - name: Copy Leaflet for Offline Use
         run: |
           mkdir -p www/vendor/leaflet
@@ -47,6 +50,7 @@ jobs:
           cp node_modules/leaflet/dist/leaflet.css www/vendor/leaflet/
           cp -r node_modules/leaflet/dist/images www/vendor/leaflet/
           echo "Leaflet berhasil disiapkan untuk penggunaan offline."
+
 
 
       - name: Create Android project
