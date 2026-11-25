@@ -39,8 +39,15 @@ jobs:
             fi
           done
 
-      - name: Install dependencies
-        run: npm install
+      
+      - name: Copy Leaflet for Offline Use
+        run: |
+          mkdir -p www/vendor/leaflet
+          cp node_modules/leaflet/dist/leaflet.js www/vendor/leaflet/
+          cp node_modules/leaflet/dist/leaflet.css www/vendor/leaflet/
+          cp -r node_modules/leaflet/dist/images www/vendor/leaflet/
+          echo "Leaflet berhasil disiapkan untuk penggunaan offline."
+
 
       - name: Create Android project
         run: |
