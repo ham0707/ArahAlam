@@ -446,15 +446,30 @@ function updateTrackUI() {
 function recordTrackPoint(pos) {
   if (!isRecordingTrack || !pos || pos.accuracy > 40) return;
 
+  const point = {
+    lat: pos.lat,
+    lon: pos.lon,
+    ts: pos._lastTs || Date.now(),
+    accuracy: pos.accuracy,
+    speed: pos.speed || 0,
+    altitude: pos.altitude ?? null
+  };
+
   if (trackPoints.length === 0) {
-    trackPoints.push({ lat: pos.lat, lon: pos.lon, ts: Date.now() });
+    trackPoints.push(point);
     saveTrackToStorage();
     return;
   }
 
   const last = trackPoints[trackPoints.length - 1];
-  if (calculateDistance(last.lat, last.lon, pos.lat, pos.lon) >= 4) {
-    trackPoints.push({ lat: pos.lat, lon: pos.lon, ts: Date.now() });
+
+  if (
+    calculateDistance(
+      last.lat, last.lon,
+      point.lat, point.lon
+    ) >= 4
+  ) {
+    trackPoints.push(point);
     saveTrackToStorage();
   }
 }
