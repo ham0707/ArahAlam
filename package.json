@@ -2,17 +2,20 @@
 {
   "name": "arahalam",
   "version": "1.0.0",
-  "description": "ArahAlam - Navigasi GPS Offline untuk Laut, Darat, dan Gunung",
+  "description": "ArahAlam - Navigasi GPS Laut",
   "main": "index.html",
   "scripts": {
-    "build": "echo 'Static web assets ready in www/'"
+    "build": "esbuild www/gps-logger.js --bundle --format=esm --outfile=www/gps-logger.bundle.js"
   },
   "dependencies": {
     "@capacitor/core": "^6.0.0",
     "@capacitor/android": "^6.0.0",
+    "@capacitor/filesystem": "^6.0.0",
+    "@capacitor/share": "^6.0.0",
     "leaflet": "1.9.4"
   },
   "devDependencies": {
-    "@capacitor/cli": "^6.0.0"
+    "@capacitor/cli": "^6.0.0",
+    "esbuild": "^0.24.0"
   }
 }
