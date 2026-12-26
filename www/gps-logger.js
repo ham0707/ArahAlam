@@ -31,19 +31,31 @@
   }
 
   function download(content, mime, extension) {
-    const blob = new Blob([content], {
-      type: mime + ";charset=utf-8"
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download =
-      "arahalam-track-" + Date.now() + "." + extension;
-    document.body.appendChild(link);
-    link.click();
+  const blob = new Blob([content], {
+    type: mime + ";charset=utf-8"
+  });
+
+  const filename =
+    "arahalam-track-" + Date.now() + "." + extension;
+
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.target = "_blank";
+  link.style.display = "none";
+
+  document.body.appendChild(link);
+  link.click();
+
+  setTimeout(() => {
     link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-  }
+    URL.revokeObjectURL(url);
+  }, 5000);
+
+  showMessage("Menyiapkan file " + filename);
+}
 
   function exportGPX(points) {
     const segments = points.map((p) => {
