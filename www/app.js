@@ -493,90 +493,125 @@ if (btnClearTrack) {
 }
 
 // GPS Anti-Drift & Anti-Speed-Noise
+// GPS Lifecycle: cegah watcher ganda dan sediakan penghentian yang eksplisit.
+let gpsWatchId = null;
+
+function stopGPS() {
+  if (gpsWatchId !== null && 'geolocation' in navigator) {
+    navigator.geolocation.clearWatch(gpsWatchId);
+  }
+  gpsWatchId = null;
+}
+
 function startGPS() {
-  if (!('geolocation' in navigator)) {
-    currentCoordsEl.textContent = 'Perangkat tidak mendukung GPS';
+  // Pemanggilan berulang tidak boleh membuat watcher GPS baru.
+  if (gpsWatchId !== null) return;
+
+  if (!navigator.geolocation || typeof navigator.geolocation.watchPosition !== 'function') {
+    if (currentCoordsEl) currentCoordsEl.textContent = 'Perangkat tidak mendukung GPS';
+    if (gpsStatusEl) {
+      gpsStatusEl.textContent = 'GPS tidak tersedia';
+      gpsStatusEl.className = 'status-badge searching';
+    }
     return;
   }
 
-  navigator.geolocation.watchPosition(
-    (pos) => {
-      lastGpsFixTime = Date.now();
-      const { latitude, longitude, accuracy, speed, altitude } = pos.coords;
-      const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 999;
+  try {
+    gpsWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        lastGpsFixTime = Date.now();
+        const { latitude, longitude, accuracy, speed, altitude } = pos.coords;
+        const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 999;
 
-      if (currentPos && acc > 35 && acc > currentPos.accuracy * 2) {
-        gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(acc)} m (difilter)`;
-        return;
-      }
+        if (currentPos && acc > 35 && acc > currentPos.accuracy * 2) {
+          gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(acc)} m (difilter)`;
+          return;
+        }
 
-      let cleanSpeedMs = typeof speed === 'number' && speed >= 0 ? speed : 0;
-      const isFirstFix = !rawFilteredPos;
+        let cleanSpeedMs = typeof speed === 'number' && speed >= 0 ? speed : 0;
+        const isFirstFix = !rawFilteredPos;
 
-      if (isFirstFix) {
-        rawFilteredPos = { lat: latitude, lon: longitude };
-        currentPos = {
-          lat: latitude,
-          lon: longitude,
-          accuracy: acc,
-          speed: cleanSpeedMs < 0.65 ? 0 : cleanSpeedMs,
-          altitude: altitude,
-          _lastTs: pos.timestamp
-        };
-      } else {
-        const movedMeters = calculateDistance(rawFilteredPos.lat, rawFilteredPos.lon, latitude, longitude);
-        const jitterThreshold = Math.max(2.5, Math.min(acc * 0.45, 12));
-
-        if (movedMeters < jitterThreshold && cleanSpeedMs < 1.2) {
+        if (isFirstFix) {
+          rawFilteredPos = { lat: latitude, lon: longitude };
           currentPos = {
-            ...currentPos,
+            lat: latitude,
+            lon: longitude,
             accuracy: acc,
-            speed: 0,
-            altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude
-          };
-        } else {
-          const alpha = acc <= 10 ? 0.45 : acc <= 20 ? 0.3 : 0.15;
-          rawFilteredPos.lat += alpha * (latitude - rawFilteredPos.lat);
-          rawFilteredPos.lon += alpha * (longitude - rawFilteredPos.lon);
-
-          if ((speed === null || speed === undefined || speed <= 0) && currentPos._lastTs) {
-            const dtSec = (pos.timestamp - currentPos._lastTs) / 1000;
-            if (dtSec > 0.3 && dtSec < 10) {
-              const stepDist = calculateDistance(currentPos.lat, currentPos.lon, rawFilteredPos.lat, rawFilteredPos.lon);
-              cleanSpeedMs = stepDist / dtSec;
-            }
-          }
-
-          if (cleanSpeedMs < 0.65) cleanSpeedMs = 0;
-
-          currentPos = {
-            lat: rawFilteredPos.lat,
-            lon: rawFilteredPos.lon,
-            accuracy: acc,
-            speed: cleanSpeedMs,
-            altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude,
+            speed: cleanSpeedMs < 0.65 ? 0 : cleanSpeedMs,
+            altitude: altitude,
             _lastTs: pos.timestamp
           };
+        } else {
+          const movedMeters = calculateDistance(rawFilteredPos.lat, rawFilteredPos.lon, latitude, longitude);
+          const jitterThreshold = Math.max(2.5, Math.min(acc * 0.45, 12));
+
+          if (movedMeters < jitterThreshold && cleanSpeedMs < 1.2) {
+            currentPos = {
+              ...currentPos,
+              accuracy: acc,
+              speed: 0,
+              altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude
+            };
+          } else {
+            const alpha = acc <= 10 ? 0.45 : acc <= 20 ? 0.3 : 0.15;
+            rawFilteredPos.lat += alpha * (latitude - rawFilteredPos.lat);
+            rawFilteredPos.lon += alpha * (longitude - rawFilteredPos.lon);
+
+            if ((speed === null || speed === undefined || speed <= 0) && currentPos._lastTs) {
+              const dtSec = (pos.timestamp - currentPos._lastTs) / 1000;
+              if (dtSec > 0.3 && dtSec < 10) {
+                const stepDist = calculateDistance(currentPos.lat, currentPos.lon, rawFilteredPos.lat, rawFilteredPos.lon);
+                cleanSpeedMs = stepDist / dtSec;
+              }
+            }
+
+            if (cleanSpeedMs < 0.65) cleanSpeedMs = 0;
+
+            currentPos = {
+              lat: rawFilteredPos.lat,
+              lon: rawFilteredPos.lon,
+              accuracy: acc,
+              speed: cleanSpeedMs,
+              altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude,
+              _lastTs: pos.timestamp
+            };
+          }
         }
-      }
 
-      gpsStatusEl.textContent = acc <= 15 ? 'Satelit Akurat' : 'Satelit Terkunci';
-      gpsStatusEl.className = 'status-badge locked';
+        gpsStatusEl.textContent = acc <= 15 ? 'Satelit Akurat' : 'Satelit Terkunci';
+        gpsStatusEl.className = 'status-badge locked';
 
-      currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
-      gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.accuracy)} m`;
+        currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
+        gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.accuracy)} m`;
 
-      recordTrackPoint(currentPos);
-      updateTelemetry();
-      updateMapPosition(isFirstFix);
-    },
-    (err) => {
-      gpsStatusEl.textContent = 'Sinyal Lemah / Cek Izin GPS';
+        recordTrackPoint(currentPos);
+        updateTelemetry();
+        updateMapPosition(isFirstFix);
+      },
+      (err) => {
+        const errorMessage = err && err.message ? err.message : 'Unknown error';
+        if (gpsStatusEl) {
+          gpsStatusEl.textContent = err && err.code === 1
+            ? 'Izin lokasi ditolak'
+            : 'Sinyal lemah / GPS tidak tersedia';
+          gpsStatusEl.className = 'status-badge searching';
+        }
+        console.warn('GPS Error:', errorMessage);
+
+        // Izin ditolak tidak akan pulih dengan watcher yang sama.
+        // Hentikan watcher agar pengguna dapat memberi izin lalu memulai ulang.
+        if (err && err.code === 1) stopGPS();
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    );
+  } catch (err) {
+    gpsWatchId = null;
+    if (gpsStatusEl) {
+      gpsStatusEl.textContent = 'Gagal memulai GPS';
       gpsStatusEl.className = 'status-badge searching';
-      console.warn('GPS Error:', err.message);
-    },
-    { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-  );
+    }
+    console.warn('GPS start failed:', err);
+  }
 }
 
 // Kompas Halus
