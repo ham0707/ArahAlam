@@ -519,16 +519,44 @@ function startGPS() {
   try {
     gpsWatchId = navigator.geolocation.watchPosition(
       (pos) => {
-        lastGpsFixTime = Date.now();
+        // Tolak fix yang tidak memiliki struktur, koordinat, akurasi, atau waktu valid.
+        if (!pos || !pos.coords) {
+          console.warn('GPS fix ditolak: data koordinat tidak tersedia.');
+          return;
+        }
+
         const { latitude, longitude, accuracy, speed, altitude } = pos.coords;
-        const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 999;
+        const timestamp = pos.timestamp;
+        const now = Date.now();
+        const validCoordinates =
+          Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 &&
+          Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
+        const validAccuracy = Number.isFinite(accuracy) && accuracy > 0;
+        const validTimestamp =
+          Number.isFinite(timestamp) && timestamp > 0 &&
+          timestamp <= now + 60000 && now - timestamp <= 60000;
+
+        if (!validCoordinates || !validAccuracy || !validTimestamp) {
+          console.warn('GPS fix ditolak: koordinat, akurasi, atau timestamp tidak valid.');
+          if (gpsStatusEl) {
+            gpsStatusEl.textContent = 'Menunggu data GPS valid';
+            gpsStatusEl.className = 'status-badge searching';
+          }
+          return;
+        }
+
+        const acc = accuracy;
 
         if (currentPos && acc > 35 && acc > currentPos.accuracy * 2) {
           gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(acc)} m (difilter)`;
           return;
         }
 
-        let cleanSpeedMs = typeof speed === 'number' && speed >= 0 ? speed : 0;
+        // Hanya fix yang lolos validasi dan filter yang menyegarkan status GPS.
+        lastGpsFixTime = now;
+        const validSpeed = Number.isFinite(speed) && speed >= 0 ? speed : null;
+        const validAltitude = Number.isFinite(altitude) ? altitude : null;
+        let cleanSpeedMs = validSpeed ?? 0;
         const isFirstFix = !rawFilteredPos;
 
         if (isFirstFix) {
@@ -538,8 +566,8 @@ function startGPS() {
             lon: longitude,
             accuracy: acc,
             speed: cleanSpeedMs < 0.65 ? 0 : cleanSpeedMs,
-            altitude: altitude,
-            _lastTs: pos.timestamp
+            altitude: validAltitude,
+            _lastTs: timestamp
           };
         } else {
           const movedMeters = calculateDistance(rawFilteredPos.lat, rawFilteredPos.lon, latitude, longitude);
@@ -550,15 +578,15 @@ function startGPS() {
               ...currentPos,
               accuracy: acc,
               speed: 0,
-              altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude
+              altitude: validAltitude !== null ? validAltitude : currentPos.altitude
             };
           } else {
             const alpha = acc <= 10 ? 0.45 : acc <= 20 ? 0.3 : 0.15;
             rawFilteredPos.lat += alpha * (latitude - rawFilteredPos.lat);
             rawFilteredPos.lon += alpha * (longitude - rawFilteredPos.lon);
 
-            if ((speed === null || speed === undefined || speed <= 0) && currentPos._lastTs) {
-              const dtSec = (pos.timestamp - currentPos._lastTs) / 1000;
+            if ((validSpeed === null || validSpeed === 0) && currentPos._lastTs) {
+              const dtSec = (timestamp - currentPos._lastTs) / 1000;
               if (dtSec > 0.3 && dtSec < 10) {
                 const stepDist = calculateDistance(currentPos.lat, currentPos.lon, rawFilteredPos.lat, rawFilteredPos.lon);
                 cleanSpeedMs = stepDist / dtSec;
@@ -572,8 +600,8 @@ function startGPS() {
               lon: rawFilteredPos.lon,
               accuracy: acc,
               speed: cleanSpeedMs,
-              altitude: altitude !== null && altitude !== undefined ? altitude : currentPos.altitude,
-              _lastTs: pos.timestamp
+              altitude: validAltitude !== null ? validAltitude : currentPos.altitude,
+              _lastTs: timestamp
             };
           }
         }
