@@ -278,6 +278,11 @@ body {
   font-size: 10px;
 }
 
+.cache-btn {
+  color: #ffb4a2;
+  font-size: 10px;
+}
+
 .track-btn {
   color: var(--accent-green);
   font-size: 10px;
