@@ -245,6 +245,45 @@ async function refreshOfflineTileCount() {
   }
 }
 
+function formatStorageBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '--';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1024;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+  return `${value.toFixed(1)} ${units[unitIndex]}`;
+}
+
+async function getOfflineStorageEstimate() {
+  if (!navigator.storage || typeof navigator.storage.estimate !== 'function') {
+    return null;
+  }
+
+  try {
+    const estimate = await navigator.storage.estimate();
+    const usage = Number(estimate.usage);
+    const quota = Number(estimate.quota);
+
+    if (!Number.isFinite(usage) || !Number.isFinite(quota) || quota <= 0) {
+      return null;
+    }
+
+    return {
+      usage,
+      quota,
+      available: Math.max(0, quota - usage),
+      usageRatio: Math.min(1, usage / quota)
+    };
+  } catch (error) {
+    console.warn('Estimasi penyimpanan tidak tersedia:', error);
+    return null;
+  }
+}
+
 async function getCachedTile(key) {
   try {
     const db = await openTileDB();
@@ -500,7 +539,32 @@ document.getElementById('btn-download-offline').addEventListener('click', async 
     return;
   }
 
-  toast.textContent = 'Menyiapkan unduhan peta offline...';
+  toast.textContent = 'Memeriksa kapasitas penyimpanan...';
+
+  const storageEstimate = await getOfflineStorageEstimate();
+  if (storageEstimate) {
+    const usageText = formatStorageBytes(storageEstimate.usage);
+    const quotaText = formatStorageBytes(storageEstimate.quota);
+    const availableText = formatStorageBytes(storageEstimate.available);
+
+    if (storageEstimate.usageRatio >= 0.95) {
+      toast.textContent =
+        `Penyimpanan hampir penuh (${usageText}/${quotaText}). Unduhan dibatalkan untuk mencegah kegagalan cache.`;
+      setTimeout(() => toast.classList.add('hidden'), 6000);
+      return;
+    }
+
+    if (storageEstimate.usageRatio >= 0.90) {
+      toast.textContent =
+        `Peringatan: ruang tersisa ${availableText} dari kuota ${quotaText}. Menyiapkan unduhan kecil...`;
+    } else {
+      toast.textContent =
+        `Ruang tersedia: ${availableText} (terpakai ${usageText} dari ${quotaText}).`;
+    }
+  } else {
+    toast.textContent =
+      'Estimasi kapasitas tidak didukung perangkat. Melanjutkan dengan pemantauan kegagalan penyimpanan.';
+  }
 
   // Kunci jenis layer untuk seluruh sesi unduhan agar pergantian layer
   // di tengah proses tidak mencampur URL dan namespace cache.
