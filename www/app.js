@@ -509,14 +509,19 @@ function recordTrackPoint(pos) {
     return;
   }
 
-  // Timestamp disimpan sebagai epoch milliseconds (UTC), sesuai format ekspor GPX/KML/TXT.
-  const timestamp =
-    Number.isFinite(candidateTimestamp) &&
-    candidateTimestamp > 0 &&
-    candidateTimestamp <= now + 60000
-      ? candidateTimestamp
-      : now;
+  // Timestamp harus valid dan berurutan maju dalam segmen yang sama.
+  // Jangan mengganti timestamp rusak dengan waktu perangkat karena dapat
+  // menyamarkan data GPS yang tidak konsisten.
+  if (
+    !Number.isFinite(candidateTimestamp) ||
+    candidateTimestamp <= 0 ||
+    candidateTimestamp > now + 60000
+  ) {
+    console.warn('Track point ditolak: timestamp tidak valid.');
+    return;
+  }
 
+  const timestamp = candidateTimestamp;
   const speed = Number.isFinite(pos.speed) && pos.speed >= 0
     ? pos.speed
     : 0;
@@ -534,22 +539,39 @@ function recordTrackPoint(pos) {
     altitude
   };
 
-  // Titik pertama disimpan segera setelah perekaman dimulai.
-  if (trackPoints.length === 0) {
+  // Cari titik terakhir pada segmen aktif saja. Titik dari segmen GPS
+  // sebelumnya tidak boleh menentukan apakah titik awal segmen baru disimpan.
+  let lastInSegment = null;
+  for (let i = trackPoints.length - 1; i >= 0; i--) {
+    const saved = trackPoints[i];
+    const savedSegment = Number.isInteger(saved.segment) ? saved.segment : 0;
+    if (savedSegment === trackSegmentId) {
+      lastInSegment = saved;
+      break;
+    }
+  }
+
+  // Awal segmen baru selalu disimpan, meskipun dekat dengan segmen lama.
+  if (!lastInSegment) {
     trackPoints.push(point);
     saveTrackToStorage();
     return;
   }
 
-  const last = trackPoints[trackPoints.length - 1];
+  // Tolak timestamp duplikat atau mundur pada segmen aktif.
+  if (!Number.isFinite(lastInSegment.ts) || timestamp <= lastInSegment.ts) {
+    console.warn('Track point ditolak: urutan timestamp tidak valid.');
+    return;
+  }
+
   const movedMeters = calculateDistance(
-    last.lat,
-    last.lon,
+    lastInSegment.lat,
+    lastInSegment.lon,
     point.lat,
     point.lon
   );
 
-  // Abaikan pergeseran kecil agar noise GPS tidak memenuhi rekaman.
+  // Abaikan pergeseran kecil hanya di dalam segmen yang sama.
   if (Number.isFinite(movedMeters) && movedMeters >= 4) {
     trackPoints.push(point);
     saveTrackToStorage();
