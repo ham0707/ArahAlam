@@ -177,25 +177,72 @@ if (posFormatTrigger) {
 const TILE_DB_NAME = 'ArahAlamOfflineTiles';
 const TILE_STORE_NAME = 'tiles';
 
+let tileDbPromise = null;
+
 function openTileDB() {
-  return new Promise((resolve, reject) => {
+  if (!('indexedDB' in window)) {
+    return Promise.reject(new Error('IndexedDB tidak tersedia pada perangkat ini.'));
+  }
+
+  if (tileDbPromise) return tileDbPromise;
+
+  tileDbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(TILE_DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(TILE_STORE_NAME);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(TILE_STORE_NAME)) {
+        db.createObjectStore(TILE_STORE_NAME);
+      }
+    };
+
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        tileDbPromise = null;
+      };
+      resolve(db);
+    };
+
+    req.onerror = () => {
+      tileDbPromise = null;
+      reject(req.error || new Error('Gagal membuka database tile.'));
+    };
+
+    req.onblocked = () => {
+      console.warn('Pembukaan database tile tertahan oleh koneksi database lain.');
+    };
   });
+
+  return tileDbPromise;
 }
 
 async function refreshOfflineTileCount() {
   if (!offlineTileCountEl) return;
+
   try {
     const db = await openTileDB();
-    const tx = db.transaction(TILE_STORE_NAME, 'readonly');
-    const req = tx.objectStore(TILE_STORE_NAME).count();
-    req.onsuccess = () => {
-      offlineTileCountEl.textContent = `${req.result} cache`;
-    };
-  } catch {}
+    const count = await new Promise((resolve, reject) => {
+      const tx = db.transaction(TILE_STORE_NAME, 'readonly');
+      const req = tx.objectStore(TILE_STORE_NAME).count();
+      let result = 0;
+
+      req.onsuccess = () => {
+        result = req.result;
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('Pembacaan cache dibatalkan.'));
+    });
+
+    offlineTileCountEl.textContent = `${count} cache`;
+    return count;
+  } catch (error) {
+    console.warn('Jumlah cache offline tidak dapat diperbarui:', error);
+    return null;
+  }
 }
 
 async function getCachedTile(key) {
