@@ -287,15 +287,65 @@ async function getOfflineStorageEstimate() {
 async function getCachedTile(key) {
   try {
     const db = await openTileDB();
-    return new Promise((resolve) => {
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction(TILE_STORE_NAME, 'readonly');
       const req = tx.objectStore(TILE_STORE_NAME).get(key);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
+      let result = null;
+      req.onsuccess = () => { result = req.result || null; };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('Pembacaan tile dibatalkan.'));
     });
-  } catch {
+  } catch (error) {
+    console.warn('Tile cache gagal dibaca:', error);
     return null;
   }
+}
+
+async function deleteCachedTile(key) {
+  try {
+    const db = await openTileDB();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(TILE_STORE_NAME, 'readwrite');
+      tx.objectStore(TILE_STORE_NAME).delete(key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    });
+  } catch {
+    return false;
+  }
+}
+
+// Terima format raster umum dari OSM dan Esri; tolak HTML/error body atau Blob kosong.
+async function isValidTileBlob(blob) {
+  if (!(blob instanceof Blob) || blob.size < 12 || blob.size > 5 * 1024 * 1024) return false;
+  const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+  const isPng = header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e &&
+    header[3] === 0x47 && header[4] === 0x0d && header[5] === 0x0a &&
+    header[6] === 0x1a && header[7] === 0x0a;
+  const isJpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+  const isWebp = header[0] === 0x52 && header[1] === 0x49 && header[2] === 0x46 &&
+    header[3] === 0x46 && header[8] === 0x57 && header[9] === 0x45 &&
+    header[10] === 0x42 && header[11] === 0x50;
+  const isGif = header[0] === 0x47 && header[1] === 0x49 &&
+    header[2] === 0x46 && header[3] === 0x38;
+
+  if (!(isPng || isJpeg || isWebp || isGif)) return false;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      const validDimensions = bitmap.width > 0 && bitmap.height > 0 &&
+        bitmap.width <= 4096 && bitmap.height <= 4096;
+      bitmap.close();
+      return validDimensions;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function saveCachedTile(key, blob) {
@@ -321,9 +371,15 @@ const OfflineCacheTileLayer = L.TileLayer.extend({
     const tile = document.createElement('img');
     tile.crossOrigin = 'anonymous';
     const url = this.getTileUrl(coords);
-    // Namespace cache ditentukan saat layer dibuat, bukan dari state global.
     const cachePrefix = this.options.cachePrefix || 'osm';
     const cacheKey = `${cachePrefix}_${coords.z}_${coords.x}_${coords.y}`;
+    let completed = false;
+
+    const finish = () => {
+      if (completed) return;
+      completed = true;
+      done(null, tile);
+    };
 
     const showBlob = (blob) => {
       const objectUrl = URL.createObjectURL(blob);
@@ -331,38 +387,52 @@ const OfflineCacheTileLayer = L.TileLayer.extend({
       tile.addEventListener('load', releaseUrl, { once: true });
       tile.addEventListener('error', releaseUrl, { once: true });
       tile.src = objectUrl;
-      done(null, tile);
+      finish();
     };
 
     const showUnavailableTile = () => {
       tile.src =
         'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="%23101820"/><path d="M256 0H0v256" fill="none" stroke="%231f2e3d" stroke-width="1"/><text x="50%" y="50%" fill="%23465c73" font-size="11" font-family="sans-serif" text-anchor="middle">Offline Area</text></svg>';
-      done(null, tile);
+      finish();
     };
 
-    getCachedTile(cacheKey).then(async (cachedBlob) => {
-      if (cachedBlob) {
-        showBlob(cachedBlob);
-        return;
-      }
-
-      // Jangan mencoba request jaringan jika perangkat sudah offline.
-      if (!navigator.onLine) {
-        showUnavailableTile();
-        return;
-      }
-
+    (async () => {
       try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('Tile fetch failed');
-        const blob = await res.blob();
-        // Tile tetap ditampilkan meskipun penyimpanan cache gagal.
+        const cachedBlob = await getCachedTile(cacheKey);
+        if (cachedBlob && await isValidTileBlob(cachedBlob)) {
+          showBlob(cachedBlob);
+          return;
+        }
+
+        if (cachedBlob) {
+          console.warn('Tile cache rusak, menghapus:', cacheKey);
+          await deleteCachedTile(cacheKey);
+        }
+
+        if (!navigator.onLine) {
+          showUnavailableTile();
+          return;
+        }
+
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`HTTP tile ${response.status}`);
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        if (contentType && !contentType.startsWith('image/')) {
+          throw new Error('Respons server bukan konten gambar.');
+        }
+
+        const blob = await response.blob();
+        if (!await isValidTileBlob(blob)) {
+          throw new Error('Integritas data tile tidak valid.');
+        }
+
         await saveCachedTile(cacheKey, blob);
         showBlob(blob);
-      } catch {
+      } catch (error) {
+        console.warn('Tile tidak dapat dimuat:', cacheKey, error);
         showUnavailableTile();
       }
-    }).catch(showUnavailableTile);
+    })();
 
     return tile;
   }
@@ -608,8 +678,15 @@ document.getElementById('btn-download-offline').addEventListener('click', async 
         failed++;
       } else {
         const res = await fetch(item.url);
-        if (!res.ok) throw new Error('Tile fetch failed');
+        if (!res.ok) throw new Error(`Tile fetch failed: HTTP ${res.status}`);
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (contentType && !contentType.startsWith('image/')) {
+          throw new Error('Respons server bukan konten gambar.');
+        }
         const blob = await res.blob();
+        if (!await isValidTileBlob(blob)) {
+          throw new Error('Integritas data tile tidak valid.');
+        }
         const stored = await saveCachedTile(item.key, blob);
         if (stored) downloaded++;
         else failed++;
