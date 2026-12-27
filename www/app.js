@@ -36,6 +36,8 @@ let hasStartedTrackRecording = false;
 let map = null;
 let tileLayer = null;
 let isSatelliteLayer = false;
+// Peta mengikuti GPS sampai pengguna menggeser peta secara manual.
+let mapFollowEnabled = true;
 let userMarker = null;
 let userAccuracyCircle = null;
 let targetLine = null;
@@ -269,9 +271,23 @@ function initMap() {
   const startLon = currentPos ? currentPos.lon : 110.580000;
 
   map = L.map('map', {
-    zoomControl: false,
-    attributionControl: true
+    zoomControl: true,
+    attributionControl: true,
+    minZoom: 3,
+    maxZoom: 18,
+    zoomSnap: 0.5,
+    zoomDelta: 0.5,
+    wheelPxPerZoomLevel: 80,
+    zoomAnimation: true,
+    markerZoomAnimation: true
   }).setView([startLat, startLon], 15);
+
+  map.zoomControl.setPosition('bottomright');
+  mapFollowEnabled = true;
+  map.on('dragstart', () => {
+    // Geseran manual berarti pengguna sedang memeriksa area lain.
+    mapFollowEnabled = false;
+  });
 
   // Attribution penyedia peta harus tetap terlihat pada peta online.
   map.attributionControl.setPrefix('Leaflet');
@@ -361,8 +377,8 @@ function updateMapPosition(centerMap = false) {
     userAccuracyCircle.setStyle({ opacity: 1, fillOpacity: 0.12, dashArray: null });
   }
 
-  if (centerMap) {
-    map.setView(latlng, map.getZoom());
+  if (centerMap && mapFollowEnabled) {
+    map.setView(latlng, map.getZoom(), { animate: false });
   }
 
   updateTargetLineOnMap();
@@ -481,7 +497,8 @@ tabMap.addEventListener('click', () => {
 
 document.getElementById('btn-center-me').addEventListener('click', () => {
   if (currentPos && map && gpsSignalState === 'locked') {
-    map.setView([currentPos.lat, currentPos.lon], 16);
+    mapFollowEnabled = true;
+    map.setView([currentPos.lat, currentPos.lon], 16, { animate: true });
   } else if (map) {
     console.warn('Pusat peta tidak diperbarui: menunggu fix GPS yang valid.');
   }
