@@ -756,16 +756,37 @@ function startCompass() {
   window.addEventListener('deviceorientation', handleOrientation, true);
 }
 
+// Haversine: hasil jarak meter dengan validasi koordinat dan batas numerik.
 function calculateDistance(lat1, lon1, lat2, lon2) {
+  const coords = [lat1, lon1, lat2, lon2].map(Number);
+  if (!coords.every(Number.isFinite)) return NaN;
+
+  const [aLat, aLon, bLat, bLon] = coords;
+  if (
+    aLat < -90 || aLat > 90 || bLat < -90 || bLat > 90 ||
+    aLon < -180 || aLon > 180 || bLon < -180 || bLon > 180
+  ) {
+    return NaN;
+  }
+
   const R = 6371000;
   const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+  const dLat = toRad(bLat - aLat);
+  const dLon = toRad(bLon - aLon);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLon = Math.sin(dLon / 2);
+  const rawA =
+    sinLat * sinLat +
+    Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) *
+    sinLon * sinLon;
+
+  // Clamp mencegah akar dari nilai negatif akibat pembulatan floating-point.
+  const haversineA = Math.min(1, Math.max(0, rawA));
+  const distance = R * 2 * Math.atan2(
+    Math.sqrt(haversineA),
+    Math.sqrt(1 - haversineA)
+  );
+  return Number.isFinite(distance) ? distance : NaN;
 }
 
 function calculateBearing(lat1, lon1, lat2, lon2) {
@@ -779,15 +800,26 @@ function calculateBearing(lat1, lon1, lat2, lon2) {
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
+// ETA adalah estimasi durasi garis lurus, bukan waktu tiba yang dijamin.
 function formatETA(distMeters, speedMs) {
-  if (!speedMs || speedMs < 0.42) return 'ETA: --';
-  const sec = distMeters / speedMs;
-  if (sec < 60) return `ETA: ${Math.round(sec)} dtk`;
-  const min = sec / 60;
-  if (min < 60) return `ETA: ${Math.round(min)} mnt`;
-  const jam = Math.floor(min / 60);
-  const sisaMin = Math.round(min % 60);
-  return `ETA: ${jam}j ${sisaMin}m`;
+  if (
+    !Number.isFinite(distMeters) || distMeters < 0 ||
+    !Number.isFinite(speedMs) || speedMs < 0.42
+  ) {
+    return 'ETA: --';
+  }
+
+  const totalSeconds = Math.round(distMeters / speedMs);
+  if (!Number.isFinite(totalSeconds)) return 'ETA: --';
+  if (totalSeconds < 60) return `ETA: ${totalSeconds} dtk`;
+
+  if (totalSeconds < 3600) {
+    return `ETA: ${Math.round(totalSeconds / 60)} mnt`;
+  }
+
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  return `ETA: ${hours}j ${minutes}m`;
 }
 
 function updateTelemetry() {
@@ -807,6 +839,14 @@ function updateTelemetry() {
   if (activeTarget) {
     const distMeters = calculateDistance(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
     const bearing = calculateBearing(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
+
+    if (!Number.isFinite(distMeters) || !Number.isFinite(bearing)) {
+      valDistanceEl.textContent = '--';
+      valBearingEl.textContent = '--°';
+      if (valEtaEl) valEtaEl.textContent = 'ETA: --';
+      targetArrowWrapperEl.classList.add('hidden');
+      return;
+    }
 
     valBearingEl.textContent = `${Math.round(bearing)}°`;
     if (valEtaEl) {
