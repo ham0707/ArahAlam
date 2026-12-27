@@ -693,6 +693,35 @@ function startGPS() {
           trackSegmentId += 1;
         }
 
+        // Tolak fix yang datang terlambat atau berurutan mundur.
+        // Timestamp harus selalu maju dalam satu sesi GPS yang sama.
+        if (currentPos && Number.isFinite(currentPos._lastTs)) {
+          if (timestamp <= currentPos._lastTs) {
+            console.warn('GPS fix ditolak: timestamp duplikat atau tidak berurutan.');
+            return;
+          }
+
+          // Batasi perpindahan berdasarkan waktu dan batas kecepatan sistem.
+          // Toleransi akurasi ditambahkan agar perubahan posisi normal tidak terpotong.
+          const elapsedSeconds = (timestamp - currentPos._lastTs) / 1000;
+          const displacement = rawFilteredPos
+            ? calculateDistance(rawFilteredPos.lat, rawFilteredPos.lon, latitude, longitude)
+            : 0;
+          const accuracyAllowance =
+            accuracy + (Number.isFinite(currentPos.accuracy) ? currentPos.accuracy : accuracy);
+          const maxPlausibleDisplacement =
+            (60 * elapsedSeconds) + (accuracyAllowance * 2) + 10;
+
+          if (
+            !Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0 ||
+            !Number.isFinite(displacement) ||
+            displacement > maxPlausibleDisplacement
+          ) {
+            console.warn('GPS fix ditolak: perpindahan tidak konsisten dengan waktu dan akurasi.');
+            return;
+          }
+        }
+
         const acc = accuracy;
         const displayAccuracy = addGpsSample(gpsAccuracySamples, acc);
 
