@@ -1,6 +1,7 @@
 let currentPos = null;
 let rawFilteredPos = null;
 let lastGpsFixTime = 0;
+let gpsWatchId = null;
 let deviceHeading = 0;
 let smoothedHeading = null;
 let activeTarget = null;
@@ -494,7 +495,6 @@ if (btnClearTrack) {
 
 // GPS Anti-Drift & Anti-Speed-Noise
 // GPS Lifecycle: cegah watcher ganda dan sediakan penghentian yang eksplisit.
-let gpsWatchId = null;
 
 function stopGPS() {
   if (gpsWatchId !== null && 'geolocation' in navigator) {
