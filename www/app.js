@@ -27,6 +27,7 @@ let pendingSaveCoords = null;
 let isRecordingTrack = false;
 let trackPoints = JSON.parse(localStorage.getItem('arahalam_track_points')) || [];
 let trackPolyline = null;
+let trackSegmentId = trackPoints.reduce((max, point) => Math.max(max, Number.isInteger(point.segment) ? point.segment : 0), 0);
 
 // State Peta
 let map = null;
@@ -446,12 +447,13 @@ function getTrackDistanceMeters() {
   if (trackPoints.length < 2) return 0;
   let total = 0;
   for (let i = 1; i < trackPoints.length; i++) {
-    total += calculateDistance(
-      trackPoints[i - 1].lat,
-      trackPoints[i - 1].lon,
-      trackPoints[i].lat,
-      trackPoints[i].lon
-    );
+    const previous = trackPoints[i - 1];
+    const current = trackPoints[i];
+    const previousSegment = Number.isInteger(previous.segment) ? previous.segment : 0;
+    const currentSegment = Number.isInteger(current.segment) ? current.segment : 0;
+    if (previousSegment !== currentSegment) continue;
+    const distance = calculateDistance(previous.lat, previous.lon, current.lat, current.lon);
+    if (Number.isFinite(distance)) total += distance;
   }
   return total;
 }
@@ -471,13 +473,21 @@ function updateTrackUI() {
     map.removeLayer(trackPolyline);
     trackPolyline = null;
   }
-  if (trackPoints.length >= 2) {
-    const latlngs = trackPoints.map((p) => [p.lat, p.lon]);
-    trackPolyline = L.polyline(latlngs, {
+  const segments = new Map();
+  trackPoints.forEach((point) => {
+    const segment = Number.isInteger(point.segment) ? point.segment : 0;
+    if (!segments.has(segment)) segments.set(segment, []);
+    segments.get(segment).push([point.lat, point.lon]);
+  });
+  const polylines = Array.from(segments.values())
+    .filter((points) => points.length >= 2)
+    .map((points) => L.polyline(points, {
       color: '#00e5ff',
       weight: 3.5,
       opacity: 0.9
-    }).addTo(map);
+    }));
+  if (polylines.length) {
+    trackPolyline = L.layerGroup(polylines).addTo(map);
   }
 }
 
@@ -517,6 +527,7 @@ function recordTrackPoint(pos) {
   const point = {
     lat,
     lon,
+    segment: trackSegmentId,
     ts: timestamp,
     accuracy,
     speed,
@@ -667,14 +678,19 @@ function startGPS() {
           return;
         }
 
-        // Reset jendela filter setelah jeda sinyal agar sampel lama tidak terbawa.
-        if (lastGpsFixTime && now - lastGpsFixTime > 15000) {
+        // Pulihkan sesi GPS setelah jeda: jangan campur filter/posisi lama dengan fix baru.
+        const gpsRecovery = lastGpsFixTime > 0 && now - lastGpsFixTime > GPS_STALE_TIMEOUT_MS;
+        if (gpsRecovery) {
           gpsAccuracySamples = [];
           gpsAltitudeSamples = [];
           gpsSpeedSamples = [];
           movementState = 'unknown';
           movingEvidenceCount = 0;
           stationaryEvidenceCount = 0;
+          rawFilteredPos = null;
+          currentPos = null;
+          smoothedHeading = null;
+          trackSegmentId += 1;
         }
 
         const acc = accuracy;
