@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+
+# Capacitor / generated Android project
+android/
+ios/
+
+# Build output
+dist/
+build/
+www/vendor/leaflet/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+key.properties
+keystore.properties
+signing.properties
+
+# Android build artifacts
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# IDE and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
