@@ -224,7 +224,10 @@ const OfflineCacheTileLayer = L.TileLayer.extend({
     const tile = document.createElement('img');
     tile.crossOrigin = 'anonymous';
     const url = this.getTileUrl(coords);
-    const cacheKey = `${isSatelliteLayer ? 'sat' : 'osm'}_${coords.z}_${coords.x}_${coords.y}`;
+    // Namespace cache ditentukan saat layer dibuat, bukan dari state global
+    // yang bisa berubah ketika pengguna mengganti layer.
+    const cachePrefix = this.options.cachePrefix || 'osm';
+    const cacheKey = `${cachePrefix}_${coords.z}_${coords.x}_${coords.y}`;
 
     getCachedTile(cacheKey).then((cachedBlob) => {
       if (cachedBlob) {
@@ -294,21 +297,34 @@ function initMap() {
 }
 
 function setMapBaseLayer(satellite) {
-  isSatelliteLayer = satellite;
-  if (tileLayer) map.removeLayer(tileLayer);
+  if (!map) return;
 
-  const url = satellite
+  isSatelliteLayer = Boolean(satellite);
+  if (tileLayer) {
+    map.removeLayer(tileLayer);
+    tileLayer = null;
+  }
+
+  const url = isSatelliteLayer
     ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
     : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-  const attribution = satellite
+  const attribution = isSatelliteLayer
     ? 'Tiles &copy; Esri'
     : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
   tileLayer = new OfflineCacheTileLayer(url, {
     maxZoom: 18,
-    attribution
+    attribution,
+    cachePrefix: isSatelliteLayer ? 'sat' : 'osm'
   }).addTo(map);
+
+  const layerButton = document.getElementById('btn-layer-toggle');
+  if (layerButton) {
+    layerButton.textContent = isSatelliteLayer ? '🗺️' : '🛰️';
+    layerButton.title = isSatelliteLayer ? 'Beralih ke peta standar' : 'Beralih ke citra satelit';
+    layerButton.setAttribute('aria-label', layerButton.title);
+  }
 }
 
 function updateMapPosition(centerMap = false) {
@@ -399,6 +415,10 @@ document.getElementById('btn-download-offline').addEventListener('click', async 
 
   toast.textContent = 'Menyiapkan unduhan peta offline...';
 
+  // Kunci jenis layer untuk seluruh sesi unduhan agar pergantian layer
+  // di tengah proses tidak mencampur URL dan namespace cache.
+  const downloadSatellite = isSatelliteLayer;
+  const downloadCachePrefix = downloadSatellite ? 'sat' : 'osm';
   const center = map.getCenter();
   const zoomLevels = [13, 14, 15, 16];
   const urlsToCache = [];
@@ -414,10 +434,10 @@ document.getElementById('btn-download-offline').addEventListener('click', async 
       for (let dy = -radius; dy <= radius; dy++) {
         const x = centerX + dx;
         const y = centerY + dy;
-        const url = isSatelliteLayer
+        const url = downloadSatellite
           ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`
           : `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
-        const key = `${isSatelliteLayer ? 'sat' : 'osm'}_${z}_${x}_${y}`;
+        const key = `${downloadCachePrefix}_${z}_${x}_${y}`;
         urlsToCache.push({ url, key });
       }
     }
@@ -469,7 +489,6 @@ document.getElementById('btn-center-me').addEventListener('click', () => {
 
 document.getElementById('btn-layer-toggle').addEventListener('click', () => {
   setMapBaseLayer(!isSatelliteLayer);
-  document.getElementById('btn-layer-toggle').textContent = isSatelliteLayer ? '🗺️' : '🛰️';
 });
 
 // Rekam Jejak Jalur (Track Recording)
