@@ -256,8 +256,11 @@ function initMap() {
 
   map = L.map('map', {
     zoomControl: false,
-    attributionControl: false
+    attributionControl: true
   }).setView([startLat, startLon], 15);
+
+  // Attribution penyedia peta harus tetap terlihat pada peta online.
+  map.attributionControl.setPrefix('Leaflet');
 
   setMapBaseLayer(false);
 
@@ -287,7 +290,14 @@ function setMapBaseLayer(satellite) {
     ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
     : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-  tileLayer = new OfflineCacheTileLayer(url, { maxZoom: 18 }).addTo(map);
+  const attribution = satellite
+    ? 'Tiles &copy; Esri'
+    : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+
+  tileLayer = new OfflineCacheTileLayer(url, {
+    maxZoom: 18,
+    attribution
+  }).addTo(map);
 }
 
 function updateMapPosition(centerMap = false) {
