@@ -895,13 +895,28 @@ function formatETA(distMeters, speedMs) {
   return `ETA: ${hours}j ${minutes}m`;
 }
 
+// Konversi kecepatan selalu berawal dari meter per detik (m/s).
+const MS_TO_KNOTS = 1.943844;
+const MS_TO_KMH = 3.6;
+
+function getDisplaySpeedMs() {
+  if (!currentPos) return null;
+  const speed = Number(currentPos.displaySpeed ?? currentPos.speed);
+  return Number.isFinite(speed) && speed >= 0 ? speed : null;
+}
+
+function formatSpeed(speedMs) {
+  if (!Number.isFinite(speedMs) || speedMs < 0) return '--';
+  return isMarineMode
+    ? `${(speedMs * MS_TO_KNOTS).toFixed(1)} knot`
+    : `${(speedMs * MS_TO_KMH).toFixed(1)} km/j`;
+}
+
 function updateTelemetry() {
   if (!currentPos) return;
 
-  const speedForDisplay = currentPos.displaySpeed ?? currentPos.speed;
-  valSpeedEl.textContent = isMarineMode
-    ? `${(speedForDisplay * 1.94384).toFixed(1)} knot`
-    : `${(speedForDisplay * 3.6).toFixed(1)} km/j`;
+  const speedForDisplay = getDisplaySpeedMs();
+  valSpeedEl.textContent = formatSpeed(speedForDisplay);
 
   const altitudeForDisplay = currentPos.displayAltitude ?? currentPos.altitude;
   valAltitudeEl.textContent =
@@ -923,7 +938,11 @@ function updateTelemetry() {
 
     valBearingEl.textContent = `${Math.round(bearing)}°`;
     if (valEtaEl) {
-      const speedForEta = currentPos.displaySpeed ?? currentPos.speed;
+      // ETA memakai sumber kecepatan terfilter yang sama dengan tampilan speed.
+      // Saat status diam, ETA sengaja tidak dihitung.
+      const speedForEta = currentPos.movementState === 'stationary'
+        ? 0
+        : getDisplaySpeedMs();
       valEtaEl.textContent = formatETA(distMeters, speedForEta);
     }
 
