@@ -1350,3 +1350,15 @@ document.getElementById('btn-share-pos').addEventListener('click', async () => {
     alert('Koordinat berhasil disalin ke clipboard!');
   }
 });
+
+// Sinkronkan ukuran kanvas Leaflet setelah perubahan ukuran layar/orientasi.
+let mapResizeTimer = null;
+window.addEventListener('resize', () => {
+  if (!map || viewMap.classList.contains('hidden')) return;
+  clearTimeout(mapResizeTimer);
+  mapResizeTimer = setTimeout(() => {
+    if (map && !viewMap.classList.contains('hidden')) {
+      map.invalidateSize({ pan: false });
+    }
+  }, 120);
+});
