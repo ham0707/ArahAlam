@@ -4,6 +4,7 @@ let lastGpsFixTime = 0;
 let gpsWatchId = null;
 let gpsAccuracySamples = [];
 let gpsAltitudeSamples = [];
+let gpsSpeedSamples = [];
 const GPS_FILTER_WINDOW = 5;
 let deviceHeading = 0;
 let smoothedHeading = null;
@@ -602,6 +603,7 @@ function startGPS() {
         if (lastGpsFixTime && now - lastGpsFixTime > 15000) {
           gpsAccuracySamples = [];
           gpsAltitudeSamples = [];
+          gpsSpeedSamples = [];
         }
 
         const acc = accuracy;
@@ -614,7 +616,10 @@ function startGPS() {
 
         // Hanya fix yang lolos validasi dan filter yang menyegarkan status GPS.
         lastGpsFixTime = now;
-        const validSpeed = Number.isFinite(speed) && speed >= 0 ? speed : null;
+        // Kecepatan GPS harus finite, non-negatif, dan dalam batas plausibel.
+        // Nilai di luar batas diabaikan; estimasi jarak/waktu dapat menjadi fallback.
+        const validSpeed =
+          Number.isFinite(speed) && speed >= 0 && speed <= 60 ? speed : null;
         const validAltitude = Number.isFinite(altitude) ? altitude : null;
         const displayAltitude = validAltitude !== null
           ? addGpsSample(gpsAltitudeSamples, validAltitude)
@@ -624,11 +629,14 @@ function startGPS() {
 
         if (isFirstFix) {
           rawFilteredPos = { lat: latitude, lon: longitude };
+          cleanSpeedMs = cleanSpeedMs < 0.65 ? 0 : cleanSpeedMs;
+          const displaySpeed = addGpsSample(gpsSpeedSamples, cleanSpeedMs);
           currentPos = {
             lat: latitude,
             lon: longitude,
             accuracy: acc,
-            speed: cleanSpeedMs < 0.65 ? 0 : cleanSpeedMs,
+            speed: cleanSpeedMs,
+            displaySpeed,
             altitude: validAltitude,
             displayAltitude,
             displayAccuracy,
@@ -639,13 +647,17 @@ function startGPS() {
           const jitterThreshold = Math.max(2.5, Math.min(acc * 0.45, 12));
 
           if (movedMeters < jitterThreshold && cleanSpeedMs < 1.2) {
+            cleanSpeedMs = 0;
+            const displaySpeed = addGpsSample(gpsSpeedSamples, cleanSpeedMs);
             currentPos = {
               ...currentPos,
               accuracy: acc,
               displayAccuracy,
-              speed: 0,
+              speed: cleanSpeedMs,
+              displaySpeed,
               altitude: validAltitude !== null ? validAltitude : currentPos.altitude,
-              displayAltitude: displayAltitude !== null ? displayAltitude : currentPos.displayAltitude
+              displayAltitude: displayAltitude !== null ? displayAltitude : currentPos.displayAltitude,
+              _lastTs: timestamp
             };
           } else {
             const alpha = acc <= 10 ? 0.45 : acc <= 20 ? 0.3 : 0.15;
@@ -662,12 +674,14 @@ function startGPS() {
 
             if (cleanSpeedMs < 0.65) cleanSpeedMs = 0;
 
+            const displaySpeed = addGpsSample(gpsSpeedSamples, cleanSpeedMs);
             currentPos = {
               lat: rawFilteredPos.lat,
               lon: rawFilteredPos.lon,
               accuracy: acc,
               displayAccuracy,
               speed: cleanSpeedMs,
+              displaySpeed,
               altitude: validAltitude !== null ? validAltitude : currentPos.altitude,
               displayAltitude: displayAltitude !== null ? displayAltitude : currentPos.displayAltitude,
               _lastTs: timestamp
@@ -779,9 +793,10 @@ function formatETA(distMeters, speedMs) {
 function updateTelemetry() {
   if (!currentPos) return;
 
+  const speedForDisplay = currentPos.displaySpeed ?? currentPos.speed;
   valSpeedEl.textContent = isMarineMode
-    ? `${(currentPos.speed * 1.94384).toFixed(1)} knot`
-    : `${(currentPos.speed * 3.6).toFixed(1)} km/j`;
+    ? `${(speedForDisplay * 1.94384).toFixed(1)} knot`
+    : `${(speedForDisplay * 3.6).toFixed(1)} km/j`;
 
   const altitudeForDisplay = currentPos.displayAltitude ?? currentPos.altitude;
   valAltitudeEl.textContent =
@@ -794,7 +809,10 @@ function updateTelemetry() {
     const bearing = calculateBearing(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
 
     valBearingEl.textContent = `${Math.round(bearing)}°`;
-    if (valEtaEl) valEtaEl.textContent = formatETA(distMeters, currentPos.speed);
+    if (valEtaEl) {
+      const speedForEta = currentPos.displaySpeed ?? currentPos.speed;
+      valEtaEl.textContent = formatETA(distMeters, speedForEta);
+    }
 
     if (isMarineMode) {
       const nm = distMeters / 1852;
