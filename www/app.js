@@ -1,6 +1,8 @@
 let currentPos = null;
 let rawFilteredPos = null;
 let lastGpsFixTime = 0;
+let gpsSignalState = 'searching';
+const GPS_STALE_TIMEOUT_MS = 15000;
 let gpsWatchId = null;
 let gpsAccuracySamples = [];
 let gpsAltitudeSamples = [];
@@ -89,13 +91,37 @@ function updateNetworkStatus() {
 window.addEventListener('online', updateNetworkStatus);
 window.addEventListener('offline', updateNetworkStatus);
 
-// Pantau Kesegaran Sinyal GPS (Peringatan jika > 15 detik tanpa update)
+// Pantau kesegaran GPS. Posisi terakhir dipertahankan sebagai referensi,
+// tetapi tidak boleh diperlakukan sebagai posisi terkini setelah sinyal kedaluwarsa.
+function markGpsSignalState(state, ageSec = null) {
+  gpsSignalState = state;
+  if (state !== 'locked' && gpsStatusEl) {
+    if (state === 'stale') {
+      gpsStatusEl.textContent = `⚠️ Sinyal Lama (${ageSec ?? 0}d)`;
+    } else if (state === 'denied') {
+      gpsStatusEl.textContent = 'Izin lokasi ditolak';
+    } else if (state === 'unavailable') {
+      gpsStatusEl.textContent = 'Sinyal GPS tidak tersedia';
+    } else {
+      gpsStatusEl.textContent = 'Mencari sinyal GPS';
+    }
+    gpsStatusEl.className = 'status-badge searching';
+  }
+
+  if (state !== 'locked') {
+    if (valSpeedEl) valSpeedEl.textContent = '--';
+    if (valEtaEl) valEtaEl.textContent = 'ETA: --';
+    if (targetArrowWrapperEl) targetArrowWrapperEl.classList.add('hidden');
+  }
+}
+
 setInterval(() => {
   if (!lastGpsFixTime) return;
-  const ageSec = Math.floor((Date.now() - lastGpsFixTime) / 1000);
-  if (ageSec >= 15) {
-    gpsStatusEl.textContent = `⚠️ Sinyal Lama (${ageSec}d)`;
-    gpsStatusEl.className = 'status-badge searching';
+  const ageMs = Date.now() - lastGpsFixTime;
+  if (ageMs >= GPS_STALE_TIMEOUT_MS && gpsSignalState !== 'stale') {
+    markGpsSignalState('stale', Math.floor(ageMs / 1000));
+  } else if (gpsSignalState === 'stale') {
+    markGpsSignalState('stale', Math.floor(ageMs / 1000));
   }
 }, 3000);
 
@@ -762,6 +788,7 @@ function startGPS() {
           currentPos.isMoving = null;
         }
 
+        markGpsSignalState('locked');
         gpsStatusEl.textContent = acc <= 15 ? 'Satelit Akurat' : 'Satelit Terkunci';
         gpsStatusEl.className = 'status-badge locked';
 
@@ -774,11 +801,10 @@ function startGPS() {
       },
       (err) => {
         const errorMessage = err && err.message ? err.message : 'Unknown error';
-        if (gpsStatusEl) {
-          gpsStatusEl.textContent = err && err.code === 1
-            ? 'Izin lokasi ditolak'
-            : 'Sinyal lemah / GPS tidak tersedia';
-          gpsStatusEl.className = 'status-badge searching';
+        if (err && err.code === 1) {
+          markGpsSignalState('denied');
+        } else {
+          markGpsSignalState('unavailable');
         }
         console.warn('GPS Error:', errorMessage);
 
@@ -900,7 +926,7 @@ const MS_TO_KNOTS = 1.943844;
 const MS_TO_KMH = 3.6;
 
 function getDisplaySpeedMs() {
-  if (!currentPos) return null;
+  if (!currentPos || gpsSignalState !== 'locked') return null;
   const speed = Number(currentPos.displaySpeed ?? currentPos.speed);
   return Number.isFinite(speed) && speed >= 0 ? speed : null;
 }
@@ -1047,7 +1073,7 @@ btnClearTarget.addEventListener('click', () => {
 
 const modalSaveCurrent = document.getElementById('modal-save-current');
 document.getElementById('btn-save-spot').addEventListener('click', () => {
-  if (!currentPos) {
+  if (!currentPos || gpsSignalState !== 'locked') {
     alert('Tunggu hingga sinyal GPS terkunci terlebih dahulu.');
     return;
   }
@@ -1211,8 +1237,8 @@ function renderWaypointList() {
 }
 
 document.getElementById('btn-share-pos').addEventListener('click', async () => {
-  if (!currentPos) {
-    alert('Koordinat GPS belum tersedia.');
+  if (!currentPos || gpsSignalState !== 'locked') {
+    alert('Koordinat GPS terkini belum tersedia. Tunggu hingga sinyal GPS terkunci.');
     return;
   }
   const text = `Posisi GPS (ArahAlam):\nLat: ${currentPos.lat.toFixed(6)}\nLon: ${currentPos.lon.toFixed(6)}\nhttps://maps.google.com/?q=${currentPos.lat},${currentPos.lon}`;
