@@ -318,6 +318,35 @@ async function deleteCachedTile(key) {
   }
 }
 
+async function clearTileCache(prefix = null) {
+  try {
+    const db = await openTileDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(TILE_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(TILE_STORE_NAME);
+      let deleted = 0;
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const key = String(cursor.key);
+        if (prefix === null || key.startsWith(prefix + '_')) {
+          cursor.delete();
+          deleted++;
+        }
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error);
+      tx.oncomplete = () => resolve(deleted);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('Penghapusan cache dibatalkan.'));
+    });
+  } catch (error) {
+    console.warn('Cache tile gagal dihapus:', error);
+    return null;
+  }
+}
+
 // Terima format raster umum dari OSM dan Esri; tolak HTML/error body atau Blob kosong.
 async function isValidTileBlob(blob) {
   if (!(blob instanceof Blob) || blob.size < 12 || blob.size > 5 * 1024 * 1024) return false;
@@ -596,6 +625,47 @@ function updateTargetLineOnMap() {
       }
     ).addTo(map);
   }
+}
+
+function showCacheManagementResult(message) {
+  const toast = document.getElementById('offline-progress');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.remove('hidden');
+  setTimeout(() => toast.classList.add('hidden'), 4000);
+}
+
+const clearLayerCacheBtn = document.getElementById('btn-clear-layer-cache');
+if (clearLayerCacheBtn) {
+  clearLayerCacheBtn.addEventListener('click', async () => {
+    const layerName = isSatelliteLayer ? 'Esri World Imagery' : 'OpenStreetMap';
+    if (!window.confirm(`Hapus seluruh tile cache untuk layer ${layerName}? Data layer lain tidak akan dihapus.`)) return;
+    clearLayerCacheBtn.disabled = true;
+    const deleted = await clearTileCache(isSatelliteLayer ? 'sat' : 'osm');
+    clearLayerCacheBtn.disabled = false;
+    if (deleted === null) {
+      showCacheManagementResult('Gagal menghapus cache layer.');
+      return;
+    }
+    await refreshOfflineTileCount();
+    showCacheManagementResult(`${deleted} tile cache ${layerName} dihapus.`);
+  });
+}
+
+const clearAllCacheBtn = document.getElementById('btn-clear-all-cache');
+if (clearAllCacheBtn) {
+  clearAllCacheBtn.addEventListener('click', async () => {
+    if (!window.confirm('Hapus SELURUH cache peta OSM dan Esri? Waypoint dan rekaman jejak tidak ikut terhapus.')) return;
+    clearAllCacheBtn.disabled = true;
+    const deleted = await clearTileCache();
+    clearAllCacheBtn.disabled = false;
+    if (deleted === null) {
+      showCacheManagementResult('Gagal menghapus seluruh cache peta.');
+      return;
+    }
+    await refreshOfflineTileCount();
+    showCacheManagementResult(`${deleted} tile cache peta dihapus.`);
+  });
 }
 
 document.getElementById('btn-download-offline').addEventListener('click', async () => {
