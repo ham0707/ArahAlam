@@ -215,10 +215,19 @@ async function getCachedTile(key) {
 async function saveCachedTile(key, blob) {
   try {
     const db = await openTileDB();
-    const tx = db.transaction(TILE_STORE_NAME, 'readwrite');
-    tx.objectStore(TILE_STORE_NAME).put(blob, key);
-    tx.oncomplete = () => refreshOfflineTileCount();
-  } catch {}
+    return await new Promise((resolve) => {
+      const tx = db.transaction(TILE_STORE_NAME, 'readwrite');
+      tx.objectStore(TILE_STORE_NAME).put(blob, key);
+      tx.oncomplete = () => {
+        refreshOfflineTileCount();
+        resolve(true);
+      };
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    });
+  } catch {
+    return false;
+  }
 }
 
 const OfflineCacheTileLayer = L.TileLayer.extend({
@@ -226,33 +235,48 @@ const OfflineCacheTileLayer = L.TileLayer.extend({
     const tile = document.createElement('img');
     tile.crossOrigin = 'anonymous';
     const url = this.getTileUrl(coords);
-    // Namespace cache ditentukan saat layer dibuat, bukan dari state global
-    // yang bisa berubah ketika pengguna mengganti layer.
+    // Namespace cache ditentukan saat layer dibuat, bukan dari state global.
     const cachePrefix = this.options.cachePrefix || 'osm';
     const cacheKey = `${cachePrefix}_${coords.z}_${coords.x}_${coords.y}`;
 
-    getCachedTile(cacheKey).then((cachedBlob) => {
+    const showBlob = (blob) => {
+      const objectUrl = URL.createObjectURL(blob);
+      const releaseUrl = () => URL.revokeObjectURL(objectUrl);
+      tile.addEventListener('load', releaseUrl, { once: true });
+      tile.addEventListener('error', releaseUrl, { once: true });
+      tile.src = objectUrl;
+      done(null, tile);
+    };
+
+    const showUnavailableTile = () => {
+      tile.src =
+        'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="%23101820"/><path d="M256 0H0v256" fill="none" stroke="%231f2e3d" stroke-width="1"/><text x="50%" y="50%" fill="%23465c73" font-size="11" font-family="sans-serif" text-anchor="middle">Offline Area</text></svg>';
+      done(null, tile);
+    };
+
+    getCachedTile(cacheKey).then(async (cachedBlob) => {
       if (cachedBlob) {
-        tile.src = URL.createObjectURL(cachedBlob);
-        done(null, tile);
-      } else {
-        fetch(url)
-          .then((res) => {
-            if (!res.ok) throw new Error('Tile fetch failed');
-            return res.blob();
-          })
-          .then((blob) => {
-            saveCachedTile(cacheKey, blob);
-            tile.src = URL.createObjectURL(blob);
-            done(null, tile);
-          })
-          .catch(() => {
-            tile.src =
-              'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="%23101820"/><path d="M256 0H0v256" fill="none" stroke="%231f2e3d" stroke-width="1"/><text x="50%" y="50%" fill="%23465c73" font-size="11" font-family="sans-serif" text-anchor="middle">Offline Area</text></svg>';
-            done(null, tile);
-          });
+        showBlob(cachedBlob);
+        return;
       }
-    });
+
+      // Jangan mencoba request jaringan jika perangkat sudah offline.
+      if (!navigator.onLine) {
+        showUnavailableTile();
+        return;
+      }
+
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('Tile fetch failed');
+        const blob = await res.blob();
+        // Tile tetap ditampilkan meskipun penyimpanan cache gagal.
+        await saveCachedTile(cacheKey, blob);
+        showBlob(blob);
+      } catch {
+        showUnavailableTile();
+      }
+    }).catch(showUnavailableTile);
 
     return tile;
   }
@@ -459,25 +483,38 @@ document.getElementById('btn-download-offline').addEventListener('click', async 
     }
   });
 
-  let saved = 0;
-  for (const item of urlsToCache) {
+  let downloaded = 0;
+  let alreadyCached = 0;
+  let failed = 0;
+
+  for (let i = 0; i < urlsToCache.length; i++) {
+    const item = urlsToCache[i];
     try {
       const existing = await getCachedTile(item.key);
-      if (!existing) {
+      if (existing) {
+        alreadyCached++;
+      } else if (!navigator.onLine) {
+        failed++;
+      } else {
         const res = await fetch(item.url);
-        if (res.ok) {
-          const blob = await res.blob();
-          await saveCachedTile(item.key, blob);
-        }
+        if (!res.ok) throw new Error('Tile fetch failed');
+        const blob = await res.blob();
+        const stored = await saveCachedTile(item.key, blob);
+        if (stored) downloaded++;
+        else failed++;
       }
-      saved++;
-      toast.textContent = `Menyimpan peta offline: ${saved}/${urlsToCache.length}`;
-    } catch {}
+    } catch {
+      failed++;
+    }
+
+    toast.textContent =
+      `Unduhan offline: ${i + 1}/${urlsToCache.length} • baru ${downloaded} • gagal ${failed}`;
   }
 
-  refreshOfflineTileCount();
-  toast.textContent = `Selesai! ${saved} petak peta diproses.`;
-  setTimeout(() => toast.classList.add('hidden'), 3000);
+  await refreshOfflineTileCount();
+  toast.textContent =
+    `Selesai: ${downloaded} tile baru, ${alreadyCached} sudah ada, ${failed} gagal.`;
+  setTimeout(() => toast.classList.add('hidden'), 5000);
 });
 
 tabCompass.addEventListener('click', () => {
