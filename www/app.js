@@ -5,7 +5,14 @@ let gpsWatchId = null;
 let gpsAccuracySamples = [];
 let gpsAltitudeSamples = [];
 let gpsSpeedSamples = [];
+let movementState = 'unknown';
+let movingEvidenceCount = 0;
+let stationaryEvidenceCount = 0;
 const GPS_FILTER_WINDOW = 5;
+const MOVING_SPEED_THRESHOLD = 0.65; // m/s
+const STATIONARY_SPEED_THRESHOLD = 0.35; // m/s
+const MOVING_CONFIRM_SAMPLES = 3;
+const STATIONARY_CONFIRM_SAMPLES = 4;
 let deviceHeading = 0;
 let smoothedHeading = null;
 let activeTarget = null;
@@ -547,6 +554,41 @@ function addGpsSample(samples, value) {
   return getMedianSample(samples);
 }
 
+// Hysteresis mencegah status diam/bergerak berubah karena satu sampel GPS.
+function updateMovementState(speedMs, displacementMeters, displacementThreshold) {
+  if (!Number.isFinite(speedMs) || !Number.isFinite(displacementMeters)) {
+    movingEvidenceCount = 0;
+    stationaryEvidenceCount = 0;
+    return movementState;
+  }
+
+  const hasMovementEvidence =
+    speedMs >= MOVING_SPEED_THRESHOLD &&
+    displacementMeters >= displacementThreshold;
+  const hasStationaryEvidence =
+    speedMs <= STATIONARY_SPEED_THRESHOLD &&
+    displacementMeters < displacementThreshold;
+
+  if (hasMovementEvidence) {
+    movingEvidenceCount++;
+    stationaryEvidenceCount = 0;
+    if (movingEvidenceCount >= MOVING_CONFIRM_SAMPLES) {
+      movementState = 'moving';
+    }
+  } else if (hasStationaryEvidence) {
+    stationaryEvidenceCount++;
+    movingEvidenceCount = 0;
+    if (stationaryEvidenceCount >= STATIONARY_CONFIRM_SAMPLES) {
+      movementState = 'stationary';
+    }
+  } else {
+    movingEvidenceCount = 0;
+    stationaryEvidenceCount = 0;
+  }
+
+  return movementState;
+}
+
 // GPS Anti-Drift & Anti-Speed-Noise
 // GPS Lifecycle: cegah watcher ganda dan sediakan penghentian yang eksplisit.
 
@@ -604,6 +646,9 @@ function startGPS() {
           gpsAccuracySamples = [];
           gpsAltitudeSamples = [];
           gpsSpeedSamples = [];
+          movementState = 'unknown';
+          movingEvidenceCount = 0;
+          stationaryEvidenceCount = 0;
         }
 
         const acc = accuracy;
@@ -625,6 +670,8 @@ function startGPS() {
           ? addGpsSample(gpsAltitudeSamples, validAltitude)
           : getMedianSample(gpsAltitudeSamples);
         let cleanSpeedMs = validSpeed ?? 0;
+        let movementDistanceMeters = 0;
+        const movementDistanceThreshold = Math.max(1.5, Math.min(acc * 0.2, 4));
         const isFirstFix = !rawFilteredPos;
 
         if (isFirstFix) {
@@ -644,6 +691,7 @@ function startGPS() {
           };
         } else {
           const movedMeters = calculateDistance(rawFilteredPos.lat, rawFilteredPos.lon, latitude, longitude);
+          movementDistanceMeters = movedMeters;
           const jitterThreshold = Math.max(2.5, Math.min(acc * 0.45, 12));
 
           if (movedMeters < jitterThreshold && cleanSpeedMs < 1.2) {
@@ -687,6 +735,31 @@ function startGPS() {
               _lastTs: timestamp
             };
           }
+        }
+
+        if (!isFirstFix) {
+          const previousMovementState = movementState;
+          const nextMovementState = updateMovementState(
+            cleanSpeedMs,
+            movementDistanceMeters,
+            movementDistanceThreshold
+          );
+
+          // Bersihkan median lintas transisi agar nilai lama tidak menahan status baru.
+          if (nextMovementState !== previousMovementState && nextMovementState !== 'unknown') {
+            gpsSpeedSamples = [cleanSpeedMs];
+          }
+
+          currentPos.movementState = nextMovementState;
+          currentPos.isMoving = nextMovementState === 'moving';
+          if (nextMovementState === 'stationary') {
+            currentPos.displaySpeed = 0;
+          } else if (nextMovementState === 'moving') {
+            currentPos.displaySpeed = getMedianSample(gpsSpeedSamples);
+          }
+        } else {
+          currentPos.movementState = 'unknown';
+          currentPos.isMoving = null;
         }
 
         gpsStatusEl.textContent = acc <= 15 ? 'Satelit Akurat' : 'Satelit Terkunci';
