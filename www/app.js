@@ -2,6 +2,9 @@ let currentPos = null;
 let rawFilteredPos = null;
 let lastGpsFixTime = 0;
 let gpsWatchId = null;
+let gpsAccuracySamples = [];
+let gpsAltitudeSamples = [];
+const GPS_FILTER_WINDOW = 5;
 let deviceHeading = 0;
 let smoothedHeading = null;
 let activeTarget = null;
@@ -262,7 +265,7 @@ function updateMapPosition(centerMap = false) {
     });
     userMarker = L.marker(latlng, { icon: userIcon }).addTo(map);
     userAccuracyCircle = L.circle(latlng, {
-      radius: currentPos.accuracy,
+      radius: currentPos.displayAccuracy ?? currentPos.accuracy,
       color: '#00e676',
       fillColor: '#00e676',
       fillOpacity: 0.12,
@@ -271,7 +274,7 @@ function updateMapPosition(centerMap = false) {
   } else {
     userMarker.setLatLng(latlng);
     userAccuracyCircle.setLatLng(latlng);
-    userAccuracyCircle.setRadius(currentPos.accuracy);
+    userAccuracyCircle.setRadius(currentPos.displayAccuracy ?? currentPos.accuracy);
   }
 
   if (centerMap) {
@@ -526,6 +529,23 @@ if (btnClearTrack) {
   });
 }
 
+// Median filter untuk menstabilkan telemetri tanpa mengubah koordinat mentah.
+function getMedianSample(samples) {
+  if (!samples.length) return null;
+  const sorted = [...samples].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function addGpsSample(samples, value) {
+  if (!Number.isFinite(value)) return getMedianSample(samples);
+  samples.push(value);
+  if (samples.length > GPS_FILTER_WINDOW) samples.shift();
+  return getMedianSample(samples);
+}
+
 // GPS Anti-Drift & Anti-Speed-Noise
 // GPS Lifecycle: cegah watcher ganda dan sediakan penghentian yang eksplisit.
 
@@ -578,7 +598,14 @@ function startGPS() {
           return;
         }
 
+        // Reset jendela filter setelah jeda sinyal agar sampel lama tidak terbawa.
+        if (lastGpsFixTime && now - lastGpsFixTime > 15000) {
+          gpsAccuracySamples = [];
+          gpsAltitudeSamples = [];
+        }
+
         const acc = accuracy;
+        const displayAccuracy = addGpsSample(gpsAccuracySamples, acc);
 
         if (currentPos && acc > 35 && acc > currentPos.accuracy * 2) {
           gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(acc)} m (difilter)`;
@@ -589,6 +616,9 @@ function startGPS() {
         lastGpsFixTime = now;
         const validSpeed = Number.isFinite(speed) && speed >= 0 ? speed : null;
         const validAltitude = Number.isFinite(altitude) ? altitude : null;
+        const displayAltitude = validAltitude !== null
+          ? addGpsSample(gpsAltitudeSamples, validAltitude)
+          : getMedianSample(gpsAltitudeSamples);
         let cleanSpeedMs = validSpeed ?? 0;
         const isFirstFix = !rawFilteredPos;
 
@@ -600,6 +630,8 @@ function startGPS() {
             accuracy: acc,
             speed: cleanSpeedMs < 0.65 ? 0 : cleanSpeedMs,
             altitude: validAltitude,
+            displayAltitude,
+            displayAccuracy,
             _lastTs: timestamp
           };
         } else {
@@ -610,8 +642,10 @@ function startGPS() {
             currentPos = {
               ...currentPos,
               accuracy: acc,
+              displayAccuracy,
               speed: 0,
-              altitude: validAltitude !== null ? validAltitude : currentPos.altitude
+              altitude: validAltitude !== null ? validAltitude : currentPos.altitude,
+              displayAltitude: displayAltitude !== null ? displayAltitude : currentPos.displayAltitude
             };
           } else {
             const alpha = acc <= 10 ? 0.45 : acc <= 20 ? 0.3 : 0.15;
@@ -632,8 +666,10 @@ function startGPS() {
               lat: rawFilteredPos.lat,
               lon: rawFilteredPos.lon,
               accuracy: acc,
+              displayAccuracy,
               speed: cleanSpeedMs,
               altitude: validAltitude !== null ? validAltitude : currentPos.altitude,
+              displayAltitude: displayAltitude !== null ? displayAltitude : currentPos.displayAltitude,
               _lastTs: timestamp
             };
           }
@@ -643,7 +679,7 @@ function startGPS() {
         gpsStatusEl.className = 'status-badge locked';
 
         currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
-        gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.accuracy)} m`;
+        gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.displayAccuracy ?? currentPos.accuracy)} m (median)`;
 
         recordTrackPoint(currentPos);
         updateTelemetry();
@@ -747,9 +783,10 @@ function updateTelemetry() {
     ? `${(currentPos.speed * 1.94384).toFixed(1)} knot`
     : `${(currentPos.speed * 3.6).toFixed(1)} km/j`;
 
+  const altitudeForDisplay = currentPos.displayAltitude ?? currentPos.altitude;
   valAltitudeEl.textContent =
-    currentPos.altitude !== null && currentPos.altitude !== undefined
-      ? `${Math.round(currentPos.altitude)} mdpl`
+    altitudeForDisplay !== null && altitudeForDisplay !== undefined
+      ? `${Math.round(altitudeForDisplay)} mdpl`
       : '-- mdpl';
 
   if (activeTarget) {
