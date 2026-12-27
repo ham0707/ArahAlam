@@ -28,6 +28,9 @@ let isRecordingTrack = false;
 let trackPoints = JSON.parse(localStorage.getItem('arahalam_track_points')) || [];
 let trackPolyline = null;
 let trackSegmentId = trackPoints.reduce((max, point) => Math.max(max, Number.isInteger(point.segment) ? point.segment : 0), 0);
+// Pisahkan rekaman baru dari riwayat yang dimuat saat aplikasi dibuka ulang.
+if (trackPoints.length > 0) trackSegmentId += 1;
+let hasStartedTrackRecording = false;
 
 // State Peta
 let map = null;
@@ -580,7 +583,15 @@ function recordTrackPoint(pos) {
 
 if (btnToggleTrack) {
   btnToggleTrack.addEventListener('click', () => {
+    const wasRecording = isRecordingTrack;
     isRecordingTrack = !isRecordingTrack;
+
+    // Setiap sesi rekaman yang dilanjutkan setelah Stop harus menjadi segmen baru.
+    if (isRecordingTrack && hasStartedTrackRecording && trackPoints.length > 0) {
+      trackSegmentId += 1;
+    }
+    if (isRecordingTrack) hasStartedTrackRecording = true;
+
     btnToggleTrack.textContent = isRecordingTrack ? '⏹️ Stop' : '⏺️ Rekam';
     btnToggleTrack.classList.toggle('recording', isRecordingTrack);
     if (isRecordingTrack && currentPos) {
