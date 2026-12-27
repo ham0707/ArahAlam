@@ -118,7 +118,7 @@ function markGpsSignalState(state, ageSec = null) {
 setInterval(() => {
   if (!lastGpsFixTime) return;
   const ageMs = Date.now() - lastGpsFixTime;
-  if (ageMs >= GPS_STALE_TIMEOUT_MS && gpsSignalState !== 'stale') {
+  if (ageMs >= GPS_STALE_TIMEOUT_MS && gpsSignalState === 'locked') {
     markGpsSignalState('stale', Math.floor(ageMs / 1000));
   } else if (gpsSignalState === 'stale') {
     markGpsSignalState('stale', Math.floor(ageMs / 1000));
@@ -989,7 +989,7 @@ function updateTelemetry() {
 }
 
 function updateArrowDirection(precomputedBearing = null) {
-  if (!activeTarget || !currentPos) {
+  if (!activeTarget || !currentPos || gpsSignalState !== 'locked') {
     targetArrowWrapperEl.classList.add('hidden');
     return;
   }
