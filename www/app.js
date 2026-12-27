@@ -116,6 +116,17 @@ function markGpsSignalState(state, ageSec = null) {
     if (valSpeedEl) valSpeedEl.textContent = '--';
     if (valEtaEl) valEtaEl.textContent = 'ETA: --';
     if (targetArrowWrapperEl) targetArrowWrapperEl.classList.add('hidden');
+
+    // Marker tetap menunjukkan fix terakhir, tetapi tampil sebagai posisi lama.
+    if (userMarker) userMarker.setOpacity(0.55);
+    if (userAccuracyCircle) {
+      userAccuracyCircle.setStyle({ opacity: 0.45, fillOpacity: 0.05, dashArray: '4, 6' });
+    }
+  } else {
+    if (userMarker) userMarker.setOpacity(1);
+    if (userAccuracyCircle) {
+      userAccuracyCircle.setStyle({ opacity: 1, fillOpacity: 0.12, dashArray: null });
+    }
   }
 }
 
@@ -301,8 +312,15 @@ function setMapBaseLayer(satellite) {
 }
 
 function updateMapPosition(centerMap = false) {
-  if (!map || !currentPos) return;
-  const latlng = [currentPos.lat, currentPos.lon];
+  // Jangan memindahkan marker berdasarkan posisi lama atau fix yang belum tervalidasi.
+  if (!map || !currentPos || gpsSignalState !== 'locked') return;
+  const lat = Number(currentPos.lat);
+  const lon = Number(currentPos.lon);
+  const accuracy = Number(currentPos.displayAccuracy ?? currentPos.accuracy);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
+      !Number.isFinite(lon) || lon < -180 || lon > 180) return;
+  const latlng = [lat, lon];
+  const accuracyRadius = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 0;
 
   if (!userMarker) {
     const userIcon = L.divIcon({
@@ -313,7 +331,7 @@ function updateMapPosition(centerMap = false) {
     });
     userMarker = L.marker(latlng, { icon: userIcon }).addTo(map);
     userAccuracyCircle = L.circle(latlng, {
-      radius: currentPos.displayAccuracy ?? currentPos.accuracy,
+      radius: accuracyRadius,
       color: '#00e676',
       fillColor: '#00e676',
       fillOpacity: 0.12,
@@ -322,7 +340,9 @@ function updateMapPosition(centerMap = false) {
   } else {
     userMarker.setLatLng(latlng);
     userAccuracyCircle.setLatLng(latlng);
-    userAccuracyCircle.setRadius(currentPos.displayAccuracy ?? currentPos.accuracy);
+    userAccuracyCircle.setRadius(accuracyRadius);
+    userMarker.setOpacity(1);
+    userAccuracyCircle.setStyle({ opacity: 1, fillOpacity: 0.12, dashArray: null });
   }
 
   if (centerMap) {
@@ -440,8 +460,10 @@ tabMap.addEventListener('click', () => {
 });
 
 document.getElementById('btn-center-me').addEventListener('click', () => {
-  if (currentPos && map) {
+  if (currentPos && map && gpsSignalState === 'locked') {
     map.setView([currentPos.lat, currentPos.lon], 16);
+  } else if (map) {
+    console.warn('Pusat peta tidak diperbarui: menunggu fix GPS yang valid.');
   }
 });
 
