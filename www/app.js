@@ -178,6 +178,7 @@ const TILE_DB_NAME = 'ArahAlamOfflineTiles';
 const TILE_STORE_NAME = 'tiles';
 
 let tileDbPromise = null;
+let isOfflineDownloadRunning = false;
 
 function openTileDB() {
   if (!('indexedDB' in window)) {
@@ -638,6 +639,10 @@ function showCacheManagementResult(message) {
 const clearLayerCacheBtn = document.getElementById('btn-clear-layer-cache');
 if (clearLayerCacheBtn) {
   clearLayerCacheBtn.addEventListener('click', async () => {
+    if (isOfflineDownloadRunning) {
+      showCacheManagementResult('Tunggu hingga unduhan offline selesai sebelum menghapus cache.');
+      return;
+    }
     const layerName = isSatelliteLayer ? 'Esri World Imagery' : 'OpenStreetMap';
     if (!window.confirm(`Hapus seluruh tile cache untuk layer ${layerName}? Data layer lain tidak akan dihapus.`)) return;
     clearLayerCacheBtn.disabled = true;
@@ -655,6 +660,10 @@ if (clearLayerCacheBtn) {
 const clearAllCacheBtn = document.getElementById('btn-clear-all-cache');
 if (clearAllCacheBtn) {
   clearAllCacheBtn.addEventListener('click', async () => {
+    if (isOfflineDownloadRunning) {
+      showCacheManagementResult('Tunggu hingga unduhan offline selesai sebelum menghapus cache.');
+      return;
+    }
     if (!window.confirm('Hapus SELURUH cache peta OSM dan Esri? Waypoint dan rekaman jejak tidak ikut terhapus.')) return;
     clearAllCacheBtn.disabled = true;
     const deleted = await clearTileCache();
@@ -668,111 +677,138 @@ if (clearAllCacheBtn) {
   });
 }
 
-document.getElementById('btn-download-offline').addEventListener('click', async () => {
-  if (!map) return;
+const offlineDownloadBtn = document.getElementById('btn-download-offline');
+const offlineCacheButtons = [
+  document.getElementById('btn-clear-layer-cache'),
+  document.getElementById('btn-clear-all-cache')
+].filter(Boolean);
+
+offlineDownloadBtn.addEventListener('click', async () => {
+  if (!map || isOfflineDownloadRunning) return;
   const toast = document.getElementById('offline-progress');
+  isOfflineDownloadRunning = true;
+  offlineDownloadBtn.disabled = true;
+  offlineCacheButtons.forEach((button) => { button.disabled = true; });
   toast.classList.remove('hidden');
-
-  if (!navigator.onLine) {
-    toast.textContent = 'Sedang offline. Aktifkan data untuk unduh peta baru.';
-    setTimeout(() => toast.classList.add('hidden'), 3000);
-    return;
-  }
-
-  toast.textContent = 'Memeriksa kapasitas penyimpanan...';
-
-  const storageEstimate = await getOfflineStorageEstimate();
-  if (storageEstimate) {
-    const usageText = formatStorageBytes(storageEstimate.usage);
-    const quotaText = formatStorageBytes(storageEstimate.quota);
-    const availableText = formatStorageBytes(storageEstimate.available);
-
-    if (storageEstimate.usageRatio >= 0.95) {
-      toast.textContent =
-        `Penyimpanan hampir penuh (${usageText}/${quotaText}). Unduhan dibatalkan untuk mencegah kegagalan cache.`;
-      setTimeout(() => toast.classList.add('hidden'), 6000);
-      return;
-    }
-
-    if (storageEstimate.usageRatio >= 0.90) {
-      toast.textContent =
-        `Peringatan: ruang tersisa ${availableText} dari kuota ${quotaText}. Menyiapkan unduhan kecil...`;
-    } else {
-      toast.textContent =
-        `Ruang tersedia: ${availableText} (terpakai ${usageText} dari ${quotaText}).`;
-    }
-  } else {
-    toast.textContent =
-      'Estimasi kapasitas tidak didukung perangkat. Melanjutkan dengan pemantauan kegagalan penyimpanan.';
-  }
-
-  // Kunci jenis layer untuk seluruh sesi unduhan agar pergantian layer
-  // di tengah proses tidak mencampur URL dan namespace cache.
-  const downloadSatellite = isSatelliteLayer;
-  const downloadCachePrefix = downloadSatellite ? 'sat' : 'osm';
-  const center = map.getCenter();
-  const zoomLevels = [13, 14, 15, 16];
-  const urlsToCache = [];
-
-  zoomLevels.forEach((z) => {
-    const n = Math.pow(2, z);
-    const centerX = Math.floor(((center.lng + 180) / 360) * n);
-    const latRad = (center.lat * Math.PI) / 180;
-    const centerY = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
-    const radius = z <= 14 ? 2 : 3;
-
-    for (let dx = -radius; dx <= radius; dx++) {
-      for (let dy = -radius; dy <= radius; dy++) {
-        const x = centerX + dx;
-        const y = centerY + dy;
-        const url = downloadSatellite
-          ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`
-          : `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
-        const key = `${downloadCachePrefix}_${z}_${x}_${y}`;
-        urlsToCache.push({ url, key });
-      }
-    }
-  });
 
   let downloaded = 0;
   let alreadyCached = 0;
   let failed = 0;
+  let stoppedForQuota = false;
 
-  for (let i = 0; i < urlsToCache.length; i++) {
-    const item = urlsToCache[i];
-    try {
-      const existing = await getCachedTile(item.key);
-      if (existing) {
-        alreadyCached++;
-      } else if (!navigator.onLine) {
-        failed++;
-      } else {
-        const res = await fetch(item.url);
-        if (!res.ok) throw new Error(`Tile fetch failed: HTTP ${res.status}`);
-        const contentType = (res.headers.get('content-type') || '').toLowerCase();
-        if (contentType && !contentType.startsWith('image/')) {
-          throw new Error('Respons server bukan konten gambar.');
-        }
-        const blob = await res.blob();
-        if (!await isValidTileBlob(blob)) {
-          throw new Error('Integritas data tile tidak valid.');
-        }
-        const stored = await saveCachedTile(item.key, blob);
-        if (stored) downloaded++;
-        else failed++;
-      }
-    } catch {
-      failed++;
+  try {
+    if (!navigator.onLine) {
+      toast.textContent = 'Sedang offline. Aktifkan data untuk unduh peta baru.';
+      return;
     }
 
-    toast.textContent =
-      `Unduhan offline: ${i + 1}/${urlsToCache.length} • baru ${downloaded} • gagal ${failed}`;
-  }
+    toast.textContent = 'Memeriksa kapasitas penyimpanan...';
+    const storageEstimate = await getOfflineStorageEstimate();
+    if (storageEstimate) {
+      const usageText = formatStorageBytes(storageEstimate.usage);
+      const quotaText = formatStorageBytes(storageEstimate.quota);
+      const availableText = formatStorageBytes(storageEstimate.available);
 
-  await refreshOfflineTileCount();
-  toast.textContent =
-    `Selesai: ${downloaded} tile baru, ${alreadyCached} sudah ada, ${failed} gagal.`;
-  setTimeout(() => toast.classList.add('hidden'), 5000);
+      if (storageEstimate.usageRatio >= 0.95) {
+        toast.textContent =
+          `Penyimpanan hampir penuh (${usageText}/${quotaText}). Unduhan dibatalkan untuk mencegah kegagalan cache.`;
+        return;
+      }
+
+      toast.textContent = storageEstimate.usageRatio >= 0.90
+        ? `Peringatan: ruang tersisa ${availableText} dari kuota ${quotaText}. Unduhan akan dipantau.`
+        : `Ruang tersedia: ${availableText} (terpakai ${usageText} dari ${quotaText}).`;
+    } else {
+      toast.textContent =
+        'Estimasi kapasitas tidak didukung perangkat. Melanjutkan dengan pemantauan kegagalan penyimpanan.';
+    }
+
+    // Kunci jenis layer untuk seluruh sesi unduhan agar namespace cache konsisten.
+    const downloadSatellite = isSatelliteLayer;
+    const downloadCachePrefix = downloadSatellite ? 'sat' : 'osm';
+    const center = map.getCenter();
+    const zoomLevels = [13, 14, 15, 16];
+    const urlsToCache = [];
+
+    zoomLevels.forEach((z) => {
+      const n = Math.pow(2, z);
+      const centerX = Math.floor(((center.lng + 180) / 360) * n);
+      const latRad = (center.lat * Math.PI) / 180;
+      const centerY = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+      const radius = z <= 14 ? 2 : 3;
+
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dy = -radius; dy <= radius; dy++) {
+          const x = centerX + dx;
+          const y = centerY + dy;
+          const url = downloadSatellite
+            ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`
+            : `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+          urlsToCache.push({
+            url,
+            key: `${downloadCachePrefix}_${z}_${x}_${y}`
+          });
+        }
+      }
+    });
+
+    for (let i = 0; i < urlsToCache.length; i++) {
+      if (i > 0 && i % 16 === 0) {
+        const latestEstimate = await getOfflineStorageEstimate();
+        if (latestEstimate && latestEstimate.usageRatio >= 0.95) {
+          failed += urlsToCache.length - i;
+          stoppedForQuota = true;
+          break;
+        }
+      }
+
+      const item = urlsToCache[i];
+      try {
+        const existing = await getCachedTile(item.key);
+        if (existing && await isValidTileBlob(existing)) {
+          alreadyCached++;
+        } else {
+          if (existing) await deleteCachedTile(item.key);
+          if (!navigator.onLine) {
+            failed++;
+          } else {
+            const res = await fetch(item.url);
+            if (!res.ok) throw new Error(`Tile fetch failed: HTTP ${res.status}`);
+            const contentType = (res.headers.get('content-type') || '').toLowerCase();
+            if (contentType && !contentType.startsWith('image/')) {
+              throw new Error('Respons server bukan konten gambar.');
+            }
+            const blob = await res.blob();
+            if (!await isValidTileBlob(blob)) {
+              throw new Error('Integritas data tile tidak valid.');
+            }
+            if (await saveCachedTile(item.key, blob)) downloaded++;
+            else failed++;
+          }
+        }
+      } catch (error) {
+        console.warn('Unduhan tile gagal:', item.key, error);
+        failed++;
+      }
+
+      toast.textContent =
+        `Unduhan offline: ${i + 1}/${urlsToCache.length} • baru ${downloaded} • tersedia ${alreadyCached} • gagal ${failed}`;
+    }
+
+    await refreshOfflineTileCount();
+    toast.textContent = stoppedForQuota
+      ? `Unduhan dihentikan: kuota penyimpanan mencapai batas aman. ${downloaded} baru, ${alreadyCached} sudah tersedia, ${failed} belum tersimpan.`
+      : `Selesai: ${downloaded} tile baru, ${alreadyCached} sudah tersedia, ${failed} gagal.`;
+  } catch (error) {
+    console.error('Proses unduhan offline gagal:', error);
+    toast.textContent = 'Unduhan gagal karena terjadi kesalahan. Cache yang sudah tersimpan tetap dipertahankan.';
+  } finally {
+    isOfflineDownloadRunning = false;
+    offlineDownloadBtn.disabled = false;
+    offlineCacheButtons.forEach((button) => { button.disabled = false; });
+    setTimeout(() => toast.classList.add('hidden'), 6000);
+    await refreshOfflineTileCount();
+  }
 });
 
 tabCompass.addEventListener('click', () => {
