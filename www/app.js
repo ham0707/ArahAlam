@@ -723,12 +723,24 @@ function startGPS() {
         }
 
         const acc = accuracy;
-        const displayAccuracy = addGpsSample(gpsAccuracySamples, acc);
+        const baselineAccuracy = getMedianSample(gpsAccuracySamples);
 
-        if (currentPos && acc > 35 && acc > currentPos.accuracy * 2) {
-          gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(acc)} m (difilter)`;
+        // Deteksi lonjakan akurasi buruk terhadap median fix yang sebelumnya diterima.
+        // Jangan masukkan outlier ke jendela median dan jangan segarkan waktu fix valid.
+        if (
+          currentPos &&
+          Number.isFinite(baselineAccuracy) &&
+          acc > 35 &&
+          acc > baselineAccuracy * 2
+        ) {
+          if (gpsAccuracyEl) {
+            gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(acc)} m (difilter)`;
+          }
+          console.warn('GPS fix ditolak: lonjakan nilai akurasi terhadap baseline.');
           return;
         }
+
+        const displayAccuracy = addGpsSample(gpsAccuracySamples, acc);
 
         // Hanya fix yang lolos validasi dan filter yang menyegarkan status GPS.
         lastGpsFixTime = now;
