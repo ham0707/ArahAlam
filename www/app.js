@@ -495,7 +495,7 @@ function updateTrackUI() {
 }
 
 function recordTrackPoint(pos) {
-  if (!isRecordingTrack || !pos) return;
+  if (!isRecordingTrack || !pos || gpsSignalState !== 'locked') return;
 
   const lat = Number(pos.lat);
   const lon = Number(pos.lon);
@@ -583,7 +583,6 @@ function recordTrackPoint(pos) {
 
 if (btnToggleTrack) {
   btnToggleTrack.addEventListener('click', () => {
-    const wasRecording = isRecordingTrack;
     isRecordingTrack = !isRecordingTrack;
 
     // Setiap sesi rekaman yang dilanjutkan setelah Stop harus menjadi segmen baru.
