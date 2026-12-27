@@ -445,17 +445,48 @@ function updateTrackUI() {
 }
 
 function recordTrackPoint(pos) {
-  if (!isRecordingTrack || !pos || pos.accuracy > 40) return;
+  if (!isRecordingTrack || !pos) return;
+
+  const lat = Number(pos.lat);
+  const lon = Number(pos.lon);
+  const accuracy = Number(pos.accuracy);
+  const now = Date.now();
+  const candidateTimestamp = Number(pos._lastTs);
+
+  // Hanya simpan titik dengan koordinat dan akurasi GPS yang valid.
+  if (
+    !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+    !Number.isFinite(lon) || lon < -180 || lon > 180 ||
+    !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 40
+  ) {
+    return;
+  }
+
+  // Timestamp disimpan sebagai epoch milliseconds (UTC), sesuai format ekspor GPX/KML/TXT.
+  const timestamp =
+    Number.isFinite(candidateTimestamp) &&
+    candidateTimestamp > 0 &&
+    candidateTimestamp <= now + 60000
+      ? candidateTimestamp
+      : now;
+
+  const speed = Number.isFinite(pos.speed) && pos.speed >= 0
+    ? pos.speed
+    : 0;
+  const altitude = Number.isFinite(pos.altitude)
+    ? pos.altitude
+    : null;
 
   const point = {
-    lat: pos.lat,
-    lon: pos.lon,
-    ts: pos._lastTs || Date.now(),
-    accuracy: pos.accuracy,
-    speed: pos.speed || 0,
-    altitude: pos.altitude ?? null
+    lat,
+    lon,
+    ts: timestamp,
+    accuracy,
+    speed,
+    altitude
   };
 
+  // Titik pertama disimpan segera setelah perekaman dimulai.
   if (trackPoints.length === 0) {
     trackPoints.push(point);
     saveTrackToStorage();
@@ -463,13 +494,15 @@ function recordTrackPoint(pos) {
   }
 
   const last = trackPoints[trackPoints.length - 1];
+  const movedMeters = calculateDistance(
+    last.lat,
+    last.lon,
+    point.lat,
+    point.lon
+  );
 
-  if (
-    calculateDistance(
-      last.lat, last.lon,
-      point.lat, point.lon
-    ) >= 4
-  ) {
+  // Abaikan pergeseran kecil agar noise GPS tidak memenuhi rekaman.
+  if (Number.isFinite(movedMeters) && movedMeters >= 4) {
     trackPoints.push(point);
     saveTrackToStorage();
   }
