@@ -1654,6 +1654,7 @@ function normalizeStoredTrackPoints(points) {
 
   const normalized = [];
   const lastTimestampBySegment = new Map();
+  const segmentRemap = new Map();
   let maxSegment = points.reduce((max, item) => {
     const segment = item && Number.isSafeInteger(item.segment) && item.segment >= 0
       ? item.segment
@@ -1687,17 +1688,21 @@ function normalizeStoredTrackPoints(points) {
       return;
     }
 
-    let segment = Number.isSafeInteger(item.segment) && item.segment >= 0
+    const sourceSegment = Number.isSafeInteger(item.segment) && item.segment >= 0
       ? item.segment
       : 0;
-    if (segment !== item.segment) repaired += 1;
+    if (sourceSegment !== item.segment) repaired += 1;
 
+    let segment = segmentRemap.has(sourceSegment)
+      ? segmentRemap.get(sourceSegment)
+      : sourceSegment;
     const previousTimestamp = lastTimestampBySegment.get(segment);
     if (previousTimestamp !== undefined && timestamp <= previousTimestamp) {
-      // Pisahkan titik yang waktunya mundur/duplikat agar garis tidak
-      // menghubungkan dua posisi yang urutan waktunya tidak dapat dipercaya.
+      // Setelah urutan waktu rusak, lanjutkan seluruh titik berikutnya pada
+      // segmen hasil pemetaan agar tidak membuat segmen satu titik berulang.
       maxSegment += 1;
       segment = maxSegment;
+      segmentRemap.set(sourceSegment, segment);
       repaired += 1;
     }
 
