@@ -43,13 +43,13 @@ Aplikasi ini dikembangkan dengan teknologi web dan Capacitor sehingga dapat dija
 - Menyimpan riwayat perjalanan secara lokal.
 - Ekspor data GPX, KML, dan TXT.
 
-5. Kompas Digital
+5. Mesin Navigasi Laut\n\n- Menghitung jarak great-circle dan bearing awal ke waypoint.\n- Menampilkan kecepatan dalam knot dan jarak dalam NM.\n- Menghitung ETA sebagai estimasi garis lurus, bukan jaminan waktu tiba.\n- Bearing langsung bukan rute pelayaran aman.\n\n6. Kompas Digital
 
 - Menampilkan arah mata angin.
 - Menggunakan sensor orientasi perangkat.
 - Menampilkan arah relatif menuju tujuan.
 
-6. Fitur Pendukung
+7. Fitur Pendukung
 
 - Mode layar tetap menyala.
 - Berbagi koordinat GPS.
@@ -196,3 +196,18 @@ ArahAlam dikembangkan secara bertahap dengan fokus pada:
 - Kebutuhan nelayan dan pengguna transportasi laut Indonesia.
 
 ArahAlam — Navigasi Laut dalam Genggaman. 🌊
+
+## Pengujian Otomatis dan Status Modul
+
+Jalankan unit test dengan:
+
+```bash
+npm test
+```
+
+Checklist uji perangkat Android dan status roadmap tersedia di:
+
+- `docs/ROADMAP-STATUS.md`
+- `docs/RELEASE-CHECKLIST.md`
+
+Modul validasi data laut menyiapkan kontrak untuk batimetri, pasang surut, dan arus. Feed data operasional dari sumber resmi belum terhubung. Data tersebut tidak boleh dianggap tersedia hanya karena antarmuka peta aktif.
