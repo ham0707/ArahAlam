@@ -309,6 +309,47 @@ body {
   font-family: monospace;
 }
 
+
+.depth-btn {
+  color: #7dd3fc;
+  font-size: 10px;
+}
+.depth-btn.active {
+  border-color: #38bdf8;
+  background: rgba(14, 116, 144, 0.35);
+  color: #e0f2fe;
+}
+.depth-badge {
+  position: absolute;
+  top: 38px;
+  left: 8px;
+  z-index: 450;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: rgba(11, 17, 23, 0.92);
+  color: #7dd3fc;
+  border: 1px solid var(--border-color);
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 9px;
+  font-weight: 700;
+}
+.depth-point-marker {
+  background: #082f49;
+  border: 2px solid #7dd3fc;
+  border-radius: 50%;
+  color: #e0f2fe;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 22px;
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.7);
+}
+.depth-popup strong { color: #0369a1; }
+.depth-popup small { display: block; margin-top: 3px; color: #475569; }
+
 .offline-toast {
   position: absolute;
   bottom: 8px;
