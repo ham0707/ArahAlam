@@ -42,3 +42,15 @@ test("TXT menyertakan identitas segmen", () => {
   assert.match(rows[1], /^0,/);
   assert.match(rows[3], /^1,/);
 });
+
+test("ekspor menolak koordinat null dan tidak mengurutkan ulang titik berdasarkan waktu", () => {
+  const points = normalizeTrackPoints([
+    { lat: null, lon: 10, ts: now, segment: 0 },
+    { lat: 1, lon: 2, ts: now - 1000, segment: 2 },
+    { lat: 3, lon: 4, ts: now - 2000, segment: 2 }
+  ]);
+  assert.equal(points.length, 2);
+  const groups = groupTrackSegments(points);
+  assert.equal(groups[0].points[0].lat, 1);
+  assert.equal(groups[0].points[1].lat, 3);
+});
