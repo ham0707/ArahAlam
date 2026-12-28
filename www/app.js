@@ -1291,7 +1291,7 @@ function startGPS() {
         // Nilai di luar batas diabaikan; estimasi jarak/waktu dapat menjadi fallback.
         // Jangan biarkan fix berakurasi buruk menggerakkan marker atau menghasilkan speed semu.
         const positionQuality = acc <= 5 ? 'excellent' : acc <= 10 ? 'good' : acc <= 25 ? 'fair' : 'poor';
-        const validSpeed = positionQuality === 'excellent' || positionQuality === 'good' ?
+        const validSpeed = (positionQuality === 'excellent' || positionQuality === 'good') &&
           Number.isFinite(speed) && speed >= 0 && speed <= 60 ? speed : null;
         // Android tidak selalu menyediakan altitudeAccuracy. Jangan buang altitude
         // yang valid hanya karena properti estimasi akurasinya tidak tersedia.
@@ -1338,7 +1338,7 @@ function startGPS() {
           const movedMeters = calculateDistance(rawFilteredPos.lat, rawFilteredPos.lon, latitude, longitude);
           movementDistanceMeters = movedMeters;
           const hasReliableDisplacement =
-            positionQuality === 'good' && movedMeters >= movementDistanceThreshold;
+            (positionQuality === 'excellent' || positionQuality === 'good') && movedMeters >= movementDistanceThreshold;
 
           if (!hasReliableDisplacement) {
             // Kecepatan mentah tidak dipercaya tanpa konfirmasi perpindahan.
@@ -1388,12 +1388,12 @@ function startGPS() {
 
         if (!isFirstFix) {
           const previousMovementState = movementState;
-          if (positionQuality !== 'good') {
+          if (positionQuality !== 'excellent' && positionQuality !== 'good') {
             movementState = 'unknown';
             movingEvidenceCount = 0;
             stationaryEvidenceCount = 0;
           }
-          const nextMovementState = positionQuality === 'good'
+          const nextMovementState = positionQuality === 'excellent' || positionQuality === 'good'
             ? updateMovementState(cleanSpeedMs, movementDistanceMeters, movementDistanceThreshold)
             : 'unknown';
 
