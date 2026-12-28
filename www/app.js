@@ -385,6 +385,17 @@ async function isValidTileBlob(blob) {
 }
 
 async function saveCachedTile(key, blob) {
+  // Tegakkan integritas di lapisan penyimpanan agar semua pemanggil
+  // (unduhan area maupun pemuatan tile peta) mengikuti aturan yang sama.
+  if (typeof key !== 'string' || !/^(osm|sat)_\d+_\d+_\d+$/.test(key)) {
+    console.warn('Tile cache ditolak: kunci tidak valid.');
+    return false;
+  }
+  if (!await isValidTileBlob(blob)) {
+    console.warn('Tile cache ditolak: data gambar tidak valid.', key);
+    return false;
+  }
+
   try {
     const db = await openTileDB();
     return await new Promise((resolve) => {
