@@ -1649,12 +1649,104 @@ function normalizeWaypoint(item, fallbackId = Date.now()) {
   return { id, name, lat, lon };
 }
 
+function normalizeStoredTrackPoints(points) {
+  if (!Array.isArray(points)) return { points: [], skipped: 0, repaired: 0 };
+
+  const normalized = [];
+  const lastTimestampBySegment = new Map();
+  let maxSegment = points.reduce((max, item) => {
+    const segment = item && Number.isSafeInteger(item.segment) && item.segment >= 0
+      ? item.segment
+      : 0;
+    return Math.max(max, segment);
+  }, 0);
+  let skipped = 0;
+  let repaired = 0;
+
+  points.forEach((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      skipped += 1;
+      return;
+    }
+
+    const hasLat = item.lat !== null && item.lat !== undefined && String(item.lat).trim() !== '';
+    const hasLon = item.lon !== null && item.lon !== undefined && String(item.lon).trim() !== '';
+    const lat = hasLat ? Number(item.lat) : NaN;
+    const lon = hasLon ? Number(item.lon) : NaN;
+    const rawTimestamp = item.ts !== undefined ? item.ts : item.timestamp;
+    const timestamp = rawTimestamp !== null && rawTimestamp !== undefined &&
+      String(rawTimestamp).trim() !== '' ? Number(rawTimestamp) : NaN;
+
+    if (
+      !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+      !Number.isFinite(lon) || lon < -180 || lon > 180 ||
+      !Number.isFinite(timestamp) || timestamp <= 0 ||
+      timestamp > Date.now() + 60000
+    ) {
+      skipped += 1;
+      return;
+    }
+
+    let segment = Number.isSafeInteger(item.segment) && item.segment >= 0
+      ? item.segment
+      : 0;
+    if (segment !== item.segment) repaired += 1;
+
+    const previousTimestamp = lastTimestampBySegment.get(segment);
+    if (previousTimestamp !== undefined && timestamp <= previousTimestamp) {
+      // Pisahkan titik yang waktunya mundur/duplikat agar garis tidak
+      // menghubungkan dua posisi yang urutan waktunya tidak dapat dipercaya.
+      maxSegment += 1;
+      segment = maxSegment;
+      repaired += 1;
+    }
+
+    const rawAccuracy = item.accuracy;
+    const accuracy = rawAccuracy !== null && rawAccuracy !== undefined &&
+      String(rawAccuracy).trim() !== '' && Number.isFinite(Number(rawAccuracy)) &&
+      Number(rawAccuracy) > 0
+      ? Number(rawAccuracy)
+      : null;
+    const rawSpeed = item.speed;
+    const speed = rawSpeed !== null && rawSpeed !== undefined &&
+      String(rawSpeed).trim() !== '' && Number.isFinite(Number(rawSpeed)) &&
+      Number(rawSpeed) >= 0
+      ? Number(rawSpeed)
+      : 0;
+    const rawAltitude = item.altitude;
+    const altitude = rawAltitude !== null && rawAltitude !== undefined &&
+      String(rawAltitude).trim() !== '' && Number.isFinite(Number(rawAltitude))
+      ? Number(rawAltitude)
+      : null;
+
+    if (accuracy !== rawAccuracy || speed !== rawSpeed || altitude !== rawAltitude) {
+      repaired += 1;
+    }
+
+    normalized.push({ lat, lon, segment, ts: timestamp, accuracy, speed, altitude });
+    lastTimestampBySegment.set(segment, timestamp);
+  });
+
+  return { points: normalized, skipped, repaired };
+}
+
 function loadTrackPointsFromStorage() {
   try {
     const raw = localStorage.getItem('arahalam_track_points');
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) {
+      console.warn('Data track tersimpan bukan array. Data asli tidak dihapus.');
+      return [];
+    }
+
+    const result = normalizeStoredTrackPoints(parsed);
+    if (result.skipped || result.repaired) {
+      console.warn(
+        `Pemulihan track: ${result.points.length} titik dipertahankan, ${result.skipped} dilewati, ${result.repaired} diperbaiki. Penyimpanan asli belum diubah.`
+      );
+    }
+    return result.points;
   } catch (error) {
     console.warn('Rekaman track tidak dapat dibaca dari penyimpanan:', error);
     return [];
