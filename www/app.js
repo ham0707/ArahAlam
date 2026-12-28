@@ -955,9 +955,7 @@ function getTrackDistanceMeters() {
 
 function updateTrackUI() {
   const distM = getTrackDistanceMeters();
-  const distText = isMarineMode
-    ? (distM / 1852 < 0.1 ? `${Math.round(distM)} m` : `${(distM / 1852).toFixed(2)} NM`)
-    : (distM < 1000 ? `${Math.round(distM)} m` : `${(distM / 1000).toFixed(2)} km`);
+  const distText = `${(distM / 1000).toFixed(2)} km`;
 
   if (trackInfoBadge) {
     trackInfoBadge.textContent = `Jejak: ${distText} (${trackPoints.length} ttk)`;
@@ -1292,13 +1290,13 @@ function startGPS() {
         // Kecepatan GPS harus finite, non-negatif, dan dalam batas plausibel.
         // Nilai di luar batas diabaikan; estimasi jarak/waktu dapat menjadi fallback.
         // Jangan biarkan fix berakurasi buruk menggerakkan marker atau menghasilkan speed semu.
-        const positionQuality = acc <= 15 ? 'good' : acc <= 35 ? 'fair' : 'poor';
-        const validSpeed = positionQuality !== 'poor' &&
+        const positionQuality = acc <= 5 ? 'excellent' : acc <= 10 ? 'good' : acc <= 25 ? 'fair' : 'poor';
+        const validSpeed = positionQuality === 'excellent' || positionQuality === 'good' ?
           Number.isFinite(speed) && speed >= 0 && speed <= 60 ? speed : null;
-        // Altitude tanpa estimasi altitudeAccuracy yang layak tidak ditampilkan.
-        const validAltitude = Number.isFinite(altitude) &&
-          Number.isFinite(altitudeAccuracy) && altitudeAccuracy >= 0 && altitudeAccuracy <= 25
-            ? altitude : null;
+        // Android tidak selalu menyediakan altitudeAccuracy. Jangan buang altitude
+        // yang valid hanya karena properti estimasi akurasinya tidak tersedia.
+        const validAltitude = Number.isFinite(altitude) && altitude >= -1000 && altitude <= 10000
+          ? altitude : null;
         if (validAltitude === null) gpsAltitudeSamples = [];
         const displayAltitude = validAltitude !== null
           ? addGpsSample(gpsAltitudeSamples, validAltitude) : null;
@@ -1358,7 +1356,7 @@ function startGPS() {
               _lastTs: timestamp
             };
           } else {
-            const alpha = acc <= 10 ? 0.35 : 0.2;
+            const alpha = acc <= 5 ? 0.25 : acc <= 10 ? 0.35 : 0.2;
             rawFilteredPos.lat += alpha * (latitude - rawFilteredPos.lat);
             rawFilteredPos.lon += alpha * (longitude - rawFilteredPos.lon);
 
@@ -1417,8 +1415,8 @@ function startGPS() {
         }
 
         markGpsSignalState('locked');
-        gpsStatusEl.textContent = positionQuality === 'good' ? 'Satelit Akurat' : positionQuality === 'fair' ? 'GPS Sedang • posisi ditahan' : 'GPS Lemah • posisi ditahan';
-        gpsStatusEl.className = positionQuality === 'good' ? 'status-badge locked' : 'status-badge searching';
+        gpsStatusEl.textContent = positionQuality === 'excellent' ? 'GPS Sangat Baik' : positionQuality === 'good' ? 'GPS Baik' : positionQuality === 'fair' ? 'GPS Sedang • posisi ditahan' : 'GPS Lemah • posisi ditahan';
+        gpsStatusEl.className = positionQuality === 'excellent' || positionQuality === 'good' ? 'status-badge locked' : 'status-badge searching';
 
         currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
         gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.displayAccuracy ?? currentPos.accuracy)} m (median)`;
@@ -1557,13 +1555,7 @@ function updateTelemetry() {
       valEtaEl.textContent = formatETA(distMeters, speedForEta);
     }
 
-    if (isMarineMode) {
-      const nm = distMeters / 1852;
-      valDistanceEl.textContent = nm < 0.1 ? `${Math.round(distMeters)} m` : `${nm.toFixed(2)} NM`;
-    } else {
-      valDistanceEl.textContent =
-        distMeters < 1000 ? `${Math.round(distMeters)} m` : `${(distMeters / 1000).toFixed(2)} km`;
-    }
+    valDistanceEl.textContent = `${(distMeters / 1000).toFixed(2)} km`;
 
     updateArrowDirection(bearing);
   } else {
@@ -1592,7 +1584,7 @@ function updateArrowDirection(precomputedBearing = null) {
   targetArrowWrapperEl.style.transform = `rotate(${relativeAngle}deg)`;
 }
 
-// ArahAlam dikunci pada mode laut: jarak NM dan kecepatan knot.
+// ArahAlam mode laut: jarak kilometer dan kecepatan knot.
 unitToggleBtn.textContent = '🌊 Laut';
 unitToggleBtn.title = 'Mode laut aktif';
 unitToggleBtn.disabled = true;
