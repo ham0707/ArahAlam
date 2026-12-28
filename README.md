@@ -43,7 +43,14 @@ Aplikasi ini dikembangkan dengan teknologi web dan Capacitor sehingga dapat dija
 - Menyimpan riwayat perjalanan secara lokal.
 - Ekspor GPX, KML, dan TXT dengan pemisahan segmen.
 
-5. Mesin Navigasi Laut\n\n- Menghitung jarak great-circle dan bearing awal ke waypoint.\n- Menampilkan kecepatan dalam knot dan jarak dalam NM.\n- Menghitung ETA sebagai estimasi garis lurus, bukan jaminan waktu tiba.\n- Bearing langsung bukan rute pelayaran aman.\n\n6. Kompas Digital
+5. Mesin Navigasi Laut
+
+- Menghitung jarak great-circle dan bearing awal ke waypoint.
+- Menampilkan kecepatan dalam knot dan jarak dalam NM.
+- Menghitung ETA sebagai estimasi garis lurus, bukan jaminan waktu tiba.
+- Bearing langsung bukan rute pelayaran aman.
+
+6. Kompas Digital
 
 - Menampilkan arah mata angin.
 - Menggunakan sensor orientasi perangkat.
