@@ -48,6 +48,9 @@ jobs:
           node --check www/app.js
           node --check www/gps-logger.js
           node --check www/track-export-core.mjs
+          node --check www/navigation-core.js
+          node --check www/marine-data-core.js
+          node --check www/system-diagnostics.js
 
       - name: Run automated tests
         run: npm test
