@@ -26,7 +26,7 @@ let editingWaypointId = null;
 
 // State Rekam Jejak
 let isRecordingTrack = false;
-let trackPoints = JSON.parse(localStorage.getItem('arahalam_track_points')) || [];
+let trackPoints = loadTrackPointsFromStorage();
 let trackPolyline = null;
 let trackSegmentId = trackPoints.reduce((max, point) => Math.max(max, Number.isInteger(point.segment) ? point.segment : 0), 0);
 // Pisahkan rekaman baru dari riwayat yang dimuat saat aplikasi dibuka ulang.
@@ -887,8 +887,15 @@ document.getElementById('btn-layer-toggle').addEventListener('click', () => {
 
 // Rekam Jejak Jalur (Track Recording)
 function saveTrackToStorage() {
-  localStorage.setItem('arahalam_track_points', JSON.stringify(trackPoints));
-  updateTrackUI();
+  try {
+    localStorage.setItem('arahalam_track_points', JSON.stringify(trackPoints));
+    updateTrackUI();
+    return true;
+  } catch (error) {
+    console.error('Gagal menyimpan rekaman track:', error);
+    alert('Penyimpanan rekaman track gagal. Data sesi ini masih berada di memori aplikasi.');
+    return false;
+  }
 }
 
 function getTrackDistanceMeters() {
@@ -1608,6 +1615,18 @@ function normalizeWaypoint(item, fallbackId = Date.now()) {
   return { id, name, lat, lon };
 }
 
+function loadTrackPointsFromStorage() {
+  try {
+    const raw = localStorage.getItem('arahalam_track_points');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    console.warn('Rekaman track tidak dapat dibaca dari penyimpanan:', error);
+    return [];
+  }
+}
+
 function loadWaypointsFromStorage() {
   try {
     const raw = localStorage.getItem('arahalam_waypoints');
@@ -1637,9 +1656,9 @@ function loadWaypointsFromStorage() {
   }
 }
 
-function saveWaypointsToStorage() {
+function saveWaypointsToStorage(nextWaypoints = waypoints) {
   const usedIds = new Set();
-  waypoints = waypoints
+  const candidate = nextWaypoints
     .map((item, index) => normalizeWaypoint(item, Date.now() + index))
     .filter((item) => {
       if (!item || usedIds.has(item.id)) return false;
@@ -1648,14 +1667,18 @@ function saveWaypointsToStorage() {
     });
 
   try {
-    localStorage.setItem('arahalam_waypoints', JSON.stringify(waypoints));
+    localStorage.setItem('arahalam_waypoints', JSON.stringify(candidate));
   } catch (error) {
     console.error('Gagal menyimpan waypoint:', error);
-    alert('Penyimpanan titik lokasi gagal. Periksa ruang penyimpanan perangkat.');
+    alert('Penyimpanan waypoint gagal. Perubahan dibatalkan dan data sebelumnya tetap digunakan. Periksa ruang penyimpanan atau izin penyimpanan aplikasi.');
+    return false;
   }
+
+  waypoints = candidate;
   updateWaypointCount();
   renderWaypointList();
   renderMapWaypoints();
+  return true;
 }
 
 function updateWaypointCount() {
@@ -1700,20 +1723,27 @@ function restoreActiveWaypoint() {
 
 function setActiveTarget(wp, persist = true) {
   if (!wp || !Number.isSafeInteger(wp.id) ||
-      !Number.isFinite(wp.lat) || !Number.isFinite(wp.lon)) return;
+      !Number.isFinite(wp.lat) || !Number.isFinite(wp.lon)) return false;
+  if (persist && !persistActiveWaypointId(wp.id)) {
+    alert('Tujuan tidak diubah karena status tujuan aktif gagal disimpan.');
+    return false;
+  }
   activeTarget = wp;
-  if (persist) persistActiveWaypointId(wp.id);
   activeTargetNameEl.textContent = wp.name;
   activeTargetCoordsEl.textContent = formatCoordsPair(wp.lat, wp.lon);
   btnClearTarget.classList.remove('hidden');
   updateTelemetry();
   syncWaypointMarkerState();
   updateTargetLineOnMap();
+  return true;
 }
 
 function clearActiveTarget() {
+  const persisted = persistActiveWaypointId(null);
+  if (!persisted) {
+    console.warn('ID tujuan lama tidak dapat dihapus; akan divalidasi kembali saat aplikasi dibuka.');
+  }
   activeTarget = null;
-  persistActiveWaypointId(null);
   activeTargetNameEl.textContent = 'Belum ada tujuan dipilih';
   activeTargetCoordsEl.textContent = '-- , --';
   if (valEtaEl) valEtaEl.textContent = 'ETA: --';
@@ -1760,8 +1790,7 @@ document.getElementById('btn-confirm-save').addEventListener('click', () => {
     alert('Koordinat waypoint tidak valid. Lokasi tidak disimpan.');
     return;
   }
-  waypoints.unshift(newWp);
-  saveWaypointsToStorage();
+  if (!saveWaypointsToStorage([newWp, ...waypoints])) return;
   setActiveTarget(newWp);
   modalSaveCurrent.classList.add('hidden');
   pendingSaveCoords = null;
@@ -1791,8 +1820,8 @@ document.getElementById('btn-add-manual').addEventListener('click', () => {
     return;
   }
 
-  waypoints.unshift({ id: Date.now(), name, lat, lon });
-  saveWaypointsToStorage();
+  const newWaypoint = normalizeWaypoint({ id: Date.now(), name, lat, lon });
+  if (!newWaypoint || !saveWaypointsToStorage([newWaypoint, ...waypoints])) return;
 
   document.getElementById('input-wp-name').value = '';
   document.getElementById('input-wp-lat').value = '';
@@ -1891,8 +1920,7 @@ if (btnImportWp && backupArea) {
     if (!confirmed) return;
 
     const previousTargetId = activeTarget ? activeTarget.id : null;
-    waypoints = imported;
-    saveWaypointsToStorage();
+    if (!saveWaypointsToStorage(imported)) return;
 
     if (previousTargetId !== null) {
       const restoredTarget = waypoints.find((wp) => wp.id === previousTargetId);
@@ -2057,18 +2085,18 @@ function renderWaypointList() {
           alert('Data waypoint tidak valid dan tidak disimpan.');
           return;
         }
-        waypoints = waypoints.map((wp) => wp.id === id ? updated : wp);
+        const updatedWaypoints = waypoints.map((wp) => wp.id === id ? updated : wp);
+        if (!saveWaypointsToStorage(updatedWaypoints)) return;
         editingWaypointId = null;
-        saveWaypointsToStorage();
-        if (activeTarget && activeTarget.id === id) setActiveTarget(updated);
+        if (activeTarget && activeTarget.id === id) setActiveTarget(updated, false);
         return;
       }
 
       if (action === 'delete') {
         if (!window.confirm(`Hapus waypoint "${selected.name}"?`)) return;
-        waypoints = waypoints.filter((wp) => wp.id !== id);
+        const remainingWaypoints = waypoints.filter((wp) => wp.id !== id);
+        if (!saveWaypointsToStorage(remainingWaypoints)) return;
         editingWaypointId = null;
-        saveWaypointsToStorage();
         if (activeTarget && activeTarget.id === id) clearActiveTarget();
       }
     });
