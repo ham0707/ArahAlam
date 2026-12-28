@@ -37,11 +37,11 @@ Aplikasi ini dikembangkan dengan teknologi web dan Capacitor sehingga dapat dija
 
 4. GPS Track Logger
 
-- Merekam jejak perjalanan GPS.
-- Menyimpan koordinat dan waktu.
-- Menghitung jarak perjalanan.
+- Merekam jejak perjalanan GPS per sesi.
+- Memisahkan segmen saat GPS terputus atau sesi rekaman dimulai ulang.
+- Menghitung jarak tanpa menghubungkan celah sinyal.
 - Menyimpan riwayat perjalanan secara lokal.
-- Ekspor data GPX, KML, dan TXT.
+- Ekspor GPX, KML, dan TXT dengan pemisahan segmen.
 
 5. Mesin Navigasi Laut\n\n- Menghitung jarak great-circle dan bearing awal ke waypoint.\n- Menampilkan kecepatan dalam knot dan jarak dalam NM.\n- Menghitung ETA sebagai estimasi garis lurus, bukan jaminan waktu tiba.\n- Bearing langsung bukan rute pelayaran aman.\n\n6. Kompas Digital
 
@@ -81,8 +81,7 @@ GitHub Actions| Otomatisasi build APK
 ArahAlam/
 ├── .github/
 │   └── workflows/
-│       ├── build.yml
-│       └── gen-key.yml
+│       └── build.yml
 │
 ├── www/
 │   ├── index.html
@@ -211,3 +210,16 @@ Checklist uji perangkat Android dan status roadmap tersedia di:
 - `docs/RELEASE-CHECKLIST.md`
 
 Modul validasi data laut menyiapkan kontrak untuk batimetri, pasang surut, dan arus. Feed data operasional dari sumber resmi belum terhubung. Data tersebut tidak boleh dianggap tersedia hanya karena antarmuka peta aktif.
+
+
+## Pengujian Otomatis dan Status Modul
+
+Jalankan unit test dengan:
+
+```bash
+npm test
+```
+
+Checklist uji perangkat Android dan status roadmap tersedia di `docs/ROADMAP-STATUS.md` dan `docs/RELEASE-CHECKLIST.md`.
+
+Modul validasi data laut menyiapkan kontrak untuk batimetri, pasang surut, dan arus. Feed operasional dari sumber resmi belum terhubung; data tersebut tidak boleh dianggap tersedia hanya karena peta aktif.
