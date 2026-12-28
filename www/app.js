@@ -1299,6 +1299,7 @@ function startGPS() {
         const validAltitude = Number.isFinite(altitude) &&
           Number.isFinite(altitudeAccuracy) && altitudeAccuracy >= 0 && altitudeAccuracy <= 25
             ? altitude : null;
+        if (validAltitude === null) gpsAltitudeSamples = [];
         const displayAltitude = validAltitude !== null
           ? addGpsSample(gpsAltitudeSamples, validAltitude) : null;
         let cleanSpeedMs = validSpeed;
@@ -1412,7 +1413,7 @@ function startGPS() {
 
         markGpsSignalState('locked');
         gpsStatusEl.textContent = positionQuality === 'good' ? 'Satelit Akurat' : positionQuality === 'fair' ? 'Satelit Terkunci' : 'GPS Lemah • posisi ditahan';
-        gpsStatusEl.className = 'status-badge locked';
+        gpsStatusEl.className = positionQuality === 'poor' ? 'status-badge searching' : 'status-badge locked';
 
         currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
         gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.displayAccuracy ?? currentPos.accuracy)} m (median)`;
