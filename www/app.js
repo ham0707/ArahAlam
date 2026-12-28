@@ -1648,8 +1648,47 @@ function updateWaypointCount() {
   wpCountEl.textContent = waypoints.length;
 }
 
-function setActiveTarget(wp) {
+const ACTIVE_WAYPOINT_STORAGE_KEY = 'arahalam_active_waypoint_id';
+
+function persistActiveWaypointId(id) {
+  try {
+    if (id === null || id === undefined) {
+      localStorage.removeItem(ACTIVE_WAYPOINT_STORAGE_KEY);
+    } else {
+      localStorage.setItem(ACTIVE_WAYPOINT_STORAGE_KEY, String(id));
+    }
+    return true;
+  } catch (error) {
+    console.warn('Gagal menyimpan tujuan aktif:', error);
+    return false;
+  }
+}
+
+function restoreActiveWaypoint() {
+  try {
+    const rawId = localStorage.getItem(ACTIVE_WAYPOINT_STORAGE_KEY);
+    if (rawId === null) return;
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      persistActiveWaypointId(null);
+      return;
+    }
+    const savedWaypoint = waypoints.find((wp) => wp.id === id);
+    if (savedWaypoint) {
+      setActiveTarget(savedWaypoint, false);
+    } else {
+      persistActiveWaypointId(null);
+    }
+  } catch (error) {
+    console.warn('Gagal memulihkan tujuan aktif:', error);
+  }
+}
+
+function setActiveTarget(wp, persist = true) {
+  if (!wp || !Number.isSafeInteger(wp.id) ||
+      !Number.isFinite(wp.lat) || !Number.isFinite(wp.lon)) return;
   activeTarget = wp;
+  if (persist) persistActiveWaypointId(wp.id);
   activeTargetNameEl.textContent = wp.name;
   activeTargetCoordsEl.textContent = formatCoordsPair(wp.lat, wp.lon);
   btnClearTarget.classList.remove('hidden');
@@ -1660,6 +1699,7 @@ function setActiveTarget(wp) {
 
 function clearActiveTarget() {
   activeTarget = null;
+  persistActiveWaypointId(null);
   activeTargetNameEl.textContent = 'Belum ada tujuan dipilih';
   activeTargetCoordsEl.textContent = '-- , --';
   if (valEtaEl) valEtaEl.textContent = 'ETA: --';
@@ -1671,6 +1711,7 @@ function clearActiveTarget() {
 }
 
 btnClearTarget.addEventListener('click', clearActiveTarget);
+restoreActiveWaypoint();
 
 const modalSaveCurrent = document.getElementById('modal-save-current');
 document.getElementById('btn-save-spot').addEventListener('click', () => {
