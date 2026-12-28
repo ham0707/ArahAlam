@@ -14,7 +14,7 @@ Pembaruan: 28 Desember 2026
 | 8 | Waypoint Manager | Sampai 8.9 |
 | 9 | Track Logger | Sampai 9.4 |
 | 10 | Navigation Engine | Implementasi inti |
-| 11 | Marine Data | Kontrak validasi; feed data belum terhubung |
+| 11 | Marine Data | Kontrak validasi; Depth Points GeoJSON import/render tersedia; dataset resmi belum dibundel |
 | 12 | System Integration | Diagnostik runtime tersedia |
 | 13 | Final Testing & Release | Checklist disiapkan; uji perangkat menunggu |
 
