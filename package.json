@@ -1,11 +1,11 @@
-
 {
   "name": "arahalam",
   "version": "1.0.0",
   "description": "ArahAlam - Navigasi GPS Laut",
   "main": "index.html",
   "scripts": {
-    "build": "esbuild www/gps-logger.js --bundle --format=esm --outfile=www/gps-logger.bundle.js"
+    "build": "esbuild www/gps-logger.js --bundle --format=esm --outfile=www/gps-logger.bundle.js",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^6.0.0",
