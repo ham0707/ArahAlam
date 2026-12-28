@@ -1925,7 +1925,7 @@ if (btnImportWp && backupArea) {
     if (previousTargetId !== null) {
       const restoredTarget = waypoints.find((wp) => wp.id === previousTargetId);
       if (restoredTarget) {
-        setActiveTarget(restoredTarget);
+        setActiveTarget(restoredTarget, false);
       } else {
         clearActiveTarget();
       }
