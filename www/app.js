@@ -366,17 +366,21 @@ async function isValidTileBlob(blob) {
 
   if (!(isPng || isJpeg || isWebp || isGif)) return false;
 
+  // Tile raster Leaflet pada konfigurasi ArahAlam menggunakan ukuran standar 256×256.
+  // Signature file saja tidak cukup: gambar harus dapat didekode dan dimensinya tepat.
   if (typeof createImageBitmap === 'function') {
+    let bitmap;
     try {
-      const bitmap = await createImageBitmap(blob);
-      const validDimensions = bitmap.width > 0 && bitmap.height > 0 &&
-        bitmap.width <= 4096 && bitmap.height <= 4096;
-      bitmap.close();
-      return validDimensions;
+      bitmap = await createImageBitmap(blob);
+      return bitmap.width === 256 && bitmap.height === 256;
     } catch {
       return false;
+    } finally {
+      if (bitmap && typeof bitmap.close === 'function') bitmap.close();
     }
   }
+
+  // Fallback untuk WebView tanpa createImageBitmap: signature format tetap wajib valid.
   return true;
 }
 
