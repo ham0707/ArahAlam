@@ -99,6 +99,8 @@
         <span class="label">POSISI (<span id="coord-format-label">DD</span>) • <span id="offline-tile-count">0 cache</span></span>
         <div id="current-coords" class="coords-text">Menunggu sinyal GPS...</div>
         <small id="gps-accuracy" class="accuracy-text">Akurasi: -- m</small>
+        <small id="marine-data-status" class="marine-status-text">Data laut: batimetri, pasang surut, dan arus belum terhubung.</small>
+        <small id="system-health-status" class="marine-status-text">Memeriksa kemampuan perangkat...</small>
       </div>
       <button id="btn-share-pos" class="btn-secondary">Bagikan</button>
     </section>
@@ -152,6 +154,8 @@
 
   <script src="vendor/leaflet/leaflet.js"></script>
 <script src="navigation-core.js"></script>
+<script src="marine-data-core.js"></script>
+<script src="system-diagnostics.js"></script>
 <script src="app.js"></script>
 <script type="module" src="gps-logger.bundle.js"></script>
 </body>
