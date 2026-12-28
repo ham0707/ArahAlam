@@ -65,6 +65,9 @@
       <div class="map-overlay-controls">
         <button id="btn-center-me" class="map-ctrl-btn" title="Posisi Saya">🎯</button>
         <button id="btn-layer-toggle" class="map-ctrl-btn" title="Ganti Peta/Satelit">🛰️</button>
+        <button id="btn-depth-toggle" class="map-ctrl-btn depth-btn" title="Tampilkan/sembunyikan titik kedalaman" aria-pressed="true">🌊 Depth</button>
+        <button id="btn-depth-import" class="map-ctrl-btn depth-btn" title="Impor data titik kedalaman GeoJSON">📂 Impor</button>
+        <input id="depth-file-input" class="hidden" type="file" accept=".geojson,.json,application/geo+json,application/json" />
         <button id="btn-download-offline" class="map-ctrl-btn offline-btn" title="Simpan Area Offline">📥 Offline</button>
         <button id="btn-clear-layer-cache" class="map-ctrl-btn cache-btn" title="Hapus cache layer aktif">🗑️ Layer</button>
         <button id="btn-clear-all-cache" class="map-ctrl-btn cache-btn" title="Hapus seluruh cache peta">🧹 Semua</button>
@@ -72,6 +75,7 @@
         <button id="btn-clear-track" class="map-ctrl-btn" title="Hapus Jejak Tersimpan">🧹</button>
       </div>
       <div id="track-info-badge" class="track-badge">Jejak: 0 m (0 ttk)</div>
+      <div id="depth-info-badge" class="depth-badge">Kedalaman: belum ada data</div>
       <div id="offline-progress" class="offline-toast hidden">Menyiapkan peta offline...</div>
     </section>
 
