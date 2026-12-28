@@ -459,6 +459,13 @@ textarea {
 }
 
 .wp-item-info strong { display: block; font-size: 14px; }
+.wp-edit-form { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.wp-edit-form input { margin-bottom: 0; min-width: 0; }
+.wp-edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.wp-edit-actions button { padding: 7px 10px; }
+.btn-edit { background: rgba(0, 188, 212, 0.16); color: #55d9e8; padding: 6px 10px; font-size: 12px; }
+.waypoint-empty { text-align: center; color: #8fa3b8; font-size: 13px; padding: 12px; }
+
 .wp-item-info small { color: var(--text-muted); font-size: 11px; font-family: monospace; }
 .wp-actions { display: flex; gap: 6px; }
 .btn-go { background: var(--accent-green); color: #051b0e; padding: 6px 10px; font-size: 12px; }
