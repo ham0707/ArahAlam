@@ -1510,7 +1510,7 @@ function updateTelemetry() {
     const distMeters = calculateDistance(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
     const bearing = calculateBearing(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
 
-    if (!Number.isFinite(distMeters) || !Number.isFinite(bearing)) {
+    if (!Number.isFinite(distMeters)) {
       valDistanceEl.textContent = '--';
       valBearingEl.textContent = '--°';
       if (valEtaEl) valEtaEl.textContent = 'ETA: --';
@@ -1518,7 +1518,8 @@ function updateTelemetry() {
       return;
     }
 
-    valBearingEl.textContent = `${Math.round(bearing)}°`;
+    // Saat tiba tepat di koordinat waypoint, jarak tetap 0; bearing tidak terdefinisi.
+    valBearingEl.textContent = Number.isFinite(bearing) ? `${Math.round(bearing)}°` : '--°';
     if (valEtaEl) {
       // ETA memakai sumber kecepatan terfilter yang sama dengan tampilan speed.
       // Saat status diam, ETA sengaja tidak dihitung.
@@ -1555,6 +1556,10 @@ function updateArrowDirection(precomputedBearing = null) {
       ? precomputedBearing
       : calculateBearing(currentPos.lat, currentPos.lon, activeTarget.lat, activeTarget.lon);
 
+  if (!Number.isFinite(bearing)) {
+    targetArrowWrapperEl.classList.add('hidden');
+    return;
+  }
   const relativeAngle = (bearing - deviceHeading + 360) % 360;
   targetArrowWrapperEl.style.transform = `rotate(${relativeAngle}deg)`;
 }
