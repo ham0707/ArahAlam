@@ -79,6 +79,7 @@ const trackInfoBadge = document.getElementById('track-info-badge');
 updateNetworkStatus();
 updateWaypointCount();
 updateTrackUI();
+updateTrackRecordingUI();
 refreshOfflineTileCount();
 startGPS();
 startCompass();
@@ -1033,21 +1034,38 @@ function recordTrackPoint(pos) {
   }
 }
 
+function updateTrackRecordingUI() {
+  if (!btnToggleTrack) return;
+
+  btnToggleTrack.textContent = isRecordingTrack ? '⏹️ Stop' : '⏺️ Rekam';
+  btnToggleTrack.classList.toggle('recording', isRecordingTrack);
+  btnToggleTrack.setAttribute('aria-pressed', String(isRecordingTrack));
+}
+
 if (btnToggleTrack) {
   btnToggleTrack.addEventListener('click', () => {
-    isRecordingTrack = !isRecordingTrack;
+    // Stop selalu diizinkan, termasuk ketika sinyal GPS sedang hilang.
+    if (isRecordingTrack) {
+      isRecordingTrack = false;
+      updateTrackRecordingUI();
+      return;
+    }
 
-    // Setiap sesi rekaman yang dilanjutkan setelah Stop harus menjadi segmen baru.
-    if (isRecordingTrack && hasStartedTrackRecording && trackPoints.length > 0) {
+    // Jangan tampilkan status "merekam" sebelum posisi GPS valid tersedia.
+    if (gpsSignalState !== 'locked' || !currentPos) {
+      alert('Tunggu sampai GPS terkunci sebelum memulai rekaman track.');
+      return;
+    }
+
+    // Setiap sesi baru setelah Stop dipisahkan dari sesi sebelumnya.
+    if (hasStartedTrackRecording && trackPoints.length > 0) {
       trackSegmentId += 1;
     }
-    if (isRecordingTrack) hasStartedTrackRecording = true;
 
-    btnToggleTrack.textContent = isRecordingTrack ? '⏹️ Stop' : '⏺️ Rekam';
-    btnToggleTrack.classList.toggle('recording', isRecordingTrack);
-    if (isRecordingTrack && currentPos) {
-      recordTrackPoint(currentPos);
-    }
+    isRecordingTrack = true;
+    hasStartedTrackRecording = true;
+    updateTrackRecordingUI();
+    recordTrackPoint(currentPos);
   });
 }
 
