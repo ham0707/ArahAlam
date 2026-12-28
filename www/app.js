@@ -1390,6 +1390,11 @@ function startGPS() {
 
         if (!isFirstFix) {
           const previousMovementState = movementState;
+          if (positionQuality !== 'good') {
+            movementState = 'unknown';
+            movingEvidenceCount = 0;
+            stationaryEvidenceCount = 0;
+          }
           const nextMovementState = positionQuality === 'good'
             ? updateMovementState(cleanSpeedMs, movementDistanceMeters, movementDistanceThreshold)
             : 'unknown';
@@ -1412,8 +1417,8 @@ function startGPS() {
         }
 
         markGpsSignalState('locked');
-        gpsStatusEl.textContent = positionQuality === 'good' ? 'Satelit Akurat' : positionQuality === 'fair' ? 'Satelit Terkunci' : 'GPS Lemah • posisi ditahan';
-        gpsStatusEl.className = positionQuality === 'poor' ? 'status-badge searching' : 'status-badge locked';
+        gpsStatusEl.textContent = positionQuality === 'good' ? 'Satelit Akurat' : positionQuality === 'fair' ? 'GPS Sedang • posisi ditahan' : 'GPS Lemah • posisi ditahan';
+        gpsStatusEl.className = positionQuality === 'good' ? 'status-badge locked' : 'status-badge searching';
 
         currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
         gpsAccuracyEl.textContent = `Akurasi: ±${Math.round(currentPos.displayAccuracy ?? currentPos.accuracy)} m (median)`;
