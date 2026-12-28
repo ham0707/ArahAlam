@@ -18,7 +18,7 @@ const STATIONARY_CONFIRM_SAMPLES = 4;
 let deviceHeading = 0;
 let smoothedHeading = null;
 let activeTarget = null;
-let isMarineMode = false;
+let isMarineMode = true;
 let useDMSFormat = false;
 let waypoints = loadWaypointsFromStorage();
 let pendingSaveCoords = null;
@@ -1447,65 +1447,19 @@ function startCompass() {
 
 // Haversine: hasil jarak meter dengan validasi koordinat dan batas numerik.
 function calculateDistance(lat1, lon1, lat2, lon2) {
-  const coords = [lat1, lon1, lat2, lon2].map(Number);
-  if (!coords.every(Number.isFinite)) return NaN;
-
-  const [aLat, aLon, bLat, bLon] = coords;
-  if (
-    aLat < -90 || aLat > 90 || bLat < -90 || bLat > 90 ||
-    aLon < -180 || aLon > 180 || bLon < -180 || bLon > 180
-  ) {
-    return NaN;
-  }
-
-  const R = 6371000;
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(bLat - aLat);
-  const dLon = toRad(bLon - aLon);
-  const sinLat = Math.sin(dLat / 2);
-  const sinLon = Math.sin(dLon / 2);
-  const rawA =
-    sinLat * sinLat +
-    Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) *
-    sinLon * sinLon;
-
-  // Clamp mencegah akar dari nilai negatif akibat pembulatan floating-point.
-  const haversineA = Math.min(1, Math.max(0, rawA));
-  const distance = R * 2 * Math.atan2(
-    Math.sqrt(haversineA),
-    Math.sqrt(1 - haversineA)
-  );
-  return Number.isFinite(distance) ? distance : NaN;
+  return window.ArahAlamNavigation.distanceMeters(lat1, lon1, lat2, lon2);
 }
 
 function calculateBearing(lat1, lon1, lat2, lon2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const toDeg = (rad) => (rad * 180) / Math.PI;
-  const dLon = toRad(lon2 - lon1);
-  const y = Math.sin(dLon) * Math.cos(toRad(lat2));
-  const x =
-    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
-    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLon);
-  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+  return window.ArahAlamNavigation.initialBearing(lat1, lon1, lat2, lon2);
 }
 
 // ETA adalah estimasi durasi garis lurus, bukan waktu tiba yang dijamin.
 function formatETA(distMeters, speedMs) {
-  if (
-    !Number.isFinite(distMeters) || distMeters < 0 ||
-    !Number.isFinite(speedMs) || speedMs < 0.42
-  ) {
-    return 'ETA: --';
-  }
-
-  const totalSeconds = Math.round(distMeters / speedMs);
-  if (!Number.isFinite(totalSeconds)) return 'ETA: --';
+  const totalSeconds = window.ArahAlamNavigation.etaSeconds(distMeters, speedMs);
+  if (totalSeconds === null) return 'ETA: --';
   if (totalSeconds < 60) return `ETA: ${totalSeconds} dtk`;
-
-  if (totalSeconds < 3600) {
-    return `ETA: ${Math.round(totalSeconds / 60)} mnt`;
-  }
-
+  if (totalSeconds < 3600) return `ETA: ${Math.round(totalSeconds / 60)} mnt`;
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   return `ETA: ${hours}j ${minutes}m`;
@@ -1593,12 +1547,10 @@ function updateArrowDirection(precomputedBearing = null) {
   targetArrowWrapperEl.style.transform = `rotate(${relativeAngle}deg)`;
 }
 
-unitToggleBtn.addEventListener('click', () => {
-  isMarineMode = !isMarineMode;
-  unitToggleBtn.textContent = isMarineMode ? '🌊 Laut' : '🏔️ Darat';
-  updateTelemetry();
-  updateTrackUI();
-});
+// ArahAlam dikunci pada mode laut: jarak NM dan kecepatan knot.
+unitToggleBtn.textContent = '🌊 Laut';
+unitToggleBtn.title = 'Mode laut aktif';
+unitToggleBtn.disabled = true;
 
 // Layar Tetap Menyala
 let wakeLockSentinel = null;
