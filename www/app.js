@@ -1738,8 +1738,12 @@ function setActiveTarget(wp, persist = true) {
   return true;
 }
 
-function clearActiveTarget() {
+function clearActiveTarget(forceClear = false) {
   const persisted = persistActiveWaypointId(null);
+  if (!persisted && !forceClear) {
+    alert('Tujuan tetap aktif karena perubahan penyimpanan gagal. Coba lagi setelah ruang penyimpanan tersedia.');
+    return false;
+  }
   if (!persisted) {
     console.warn('ID tujuan lama tidak dapat dihapus; akan divalidasi kembali saat aplikasi dibuka.');
   }
@@ -1752,6 +1756,7 @@ function clearActiveTarget() {
   updateTelemetry();
   syncWaypointMarkerState();
   updateTargetLineOnMap();
+  return true;
 }
 
 btnClearTarget.addEventListener('click', clearActiveTarget);
@@ -1927,7 +1932,7 @@ if (btnImportWp && backupArea) {
       if (restoredTarget) {
         setActiveTarget(restoredTarget, false);
       } else {
-        clearActiveTarget();
+        clearActiveTarget(true);
       }
     }
 
@@ -2097,7 +2102,7 @@ function renderWaypointList() {
         const remainingWaypoints = waypoints.filter((wp) => wp.id !== id);
         if (!saveWaypointsToStorage(remainingWaypoints)) return;
         editingWaypointId = null;
-        if (activeTarget && activeTarget.id === id) clearActiveTarget();
+        if (activeTarget && activeTarget.id === id) clearActiveTarget(true);
       }
     });
   });
