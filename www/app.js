@@ -1203,7 +1203,7 @@ function startGPS() {
           return;
         }
 
-        const { latitude, longitude, accuracy, speed, altitude } = pos.coords;
+        const { latitude, longitude, accuracy, speed, altitude, altitudeAccuracy } = pos.coords;
         const timestamp = pos.timestamp;
         const now = Date.now();
         const validCoordinates =
@@ -1291,21 +1291,38 @@ function startGPS() {
         lastGpsFixTime = now;
         // Kecepatan GPS harus finite, non-negatif, dan dalam batas plausibel.
         // Nilai di luar batas diabaikan; estimasi jarak/waktu dapat menjadi fallback.
-        const validSpeed =
+        // Jangan biarkan fix berakurasi buruk menggerakkan marker atau menghasilkan speed semu.
+        const positionQuality = acc <= 15 ? 'good' : acc <= 35 ? 'fair' : 'poor';
+        const validSpeed = positionQuality !== 'poor' &&
           Number.isFinite(speed) && speed >= 0 && speed <= 60 ? speed : null;
-        const validAltitude = Number.isFinite(altitude) ? altitude : null;
+        // Altitude tanpa estimasi altitudeAccuracy yang layak tidak ditampilkan.
+        const validAltitude = Number.isFinite(altitude) &&
+          Number.isFinite(altitudeAccuracy) && altitudeAccuracy >= 0 && altitudeAccuracy <= 25
+            ? altitude : null;
         const displayAltitude = validAltitude !== null
-          ? addGpsSample(gpsAltitudeSamples, validAltitude)
-          : getMedianSample(gpsAltitudeSamples);
-        let cleanSpeedMs = validSpeed ?? 0;
+          ? addGpsSample(gpsAltitudeSamples, validAltitude) : null;
+        let cleanSpeedMs = validSpeed;
         let movementDistanceMeters = 0;
-        const movementDistanceThreshold = Math.max(1.5, Math.min(acc * 0.2, 4));
+        const movementDistanceThreshold = Math.max(2.5, Math.min(acc * 0.35, 6));
         const isFirstFix = !rawFilteredPos;
 
-        if (isFirstFix) {
+        if (positionQuality === 'poor' && !isFirstFix) {
+          // Tahan koordinat terakhir saat ketidakpastian posisi terlalu besar.
+          movementState = 'unknown';
+          movingEvidenceCount = 0;
+          stationaryEvidenceCount = 0;
+          gpsSpeedSamples = [];
+          currentPos = {
+            ...currentPos, accuracy: acc, displayAccuracy,
+            speed: null, displaySpeed: null,
+            altitude: null, displayAltitude: null,
+            positionQuality: 'poor', _lastTs: timestamp
+          };
+        } else if (isFirstFix) {
           rawFilteredPos = { lat: latitude, lon: longitude };
-          cleanSpeedMs = cleanSpeedMs < 0.65 ? 0 : cleanSpeedMs;
-          const displaySpeed = addGpsSample(gpsSpeedSamples, cleanSpeedMs);
+          // Fix pertama belum menyediakan bukti perpindahan untuk menghitung speed.
+          cleanSpeedMs = null;
+          const displaySpeed = null;
           currentPos = {
             lat: latitude,
             lon: longitude,
@@ -1315,42 +1332,46 @@ function startGPS() {
             altitude: validAltitude,
             displayAltitude,
             displayAccuracy,
+            positionQuality,
             _lastTs: timestamp
           };
         } else {
           const movedMeters = calculateDistance(rawFilteredPos.lat, rawFilteredPos.lon, latitude, longitude);
           movementDistanceMeters = movedMeters;
-          const jitterThreshold = Math.max(2.5, Math.min(acc * 0.45, 12));
+          const hasReliableDisplacement =
+            positionQuality === 'good' && movedMeters >= movementDistanceThreshold;
 
-          if (movedMeters < jitterThreshold && cleanSpeedMs < 1.2) {
-            cleanSpeedMs = 0;
-            const displaySpeed = addGpsSample(gpsSpeedSamples, cleanSpeedMs);
+          if (!hasReliableDisplacement) {
+            // Kecepatan mentah tidak dipercaya tanpa konfirmasi perpindahan.
+            cleanSpeedMs = validSpeed !== null && validSpeed <= STATIONARY_SPEED_THRESHOLD ? 0 : null;
+            const displaySpeed = cleanSpeedMs === 0 ? addGpsSample(gpsSpeedSamples, 0) : null;
             currentPos = {
               ...currentPos,
               accuracy: acc,
               displayAccuracy,
               speed: cleanSpeedMs,
               displaySpeed,
-              altitude: validAltitude !== null ? validAltitude : currentPos.altitude,
-              displayAltitude: displayAltitude !== null ? displayAltitude : currentPos.displayAltitude,
+              altitude: validAltitude,
+              displayAltitude,
+              positionQuality,
               _lastTs: timestamp
             };
           } else {
-            const alpha = acc <= 10 ? 0.45 : acc <= 20 ? 0.3 : 0.15;
+            const alpha = acc <= 10 ? 0.35 : 0.2;
             rawFilteredPos.lat += alpha * (latitude - rawFilteredPos.lat);
             rawFilteredPos.lon += alpha * (longitude - rawFilteredPos.lon);
 
-            if ((validSpeed === null || validSpeed === 0) && currentPos._lastTs) {
+            // Fallback posisi-kecepatan hanya boleh dipakai pada fix sangat akurat.
+            if (validSpeed === null && acc <= 10 && currentPos.accuracy <= 10 && currentPos._lastTs) {
               const dtSec = (timestamp - currentPos._lastTs) / 1000;
-              if (dtSec > 0.3 && dtSec < 10) {
-                const stepDist = calculateDistance(currentPos.lat, currentPos.lon, rawFilteredPos.lat, rawFilteredPos.lon);
-                cleanSpeedMs = stepDist / dtSec;
+              if (dtSec > 0.5 && dtSec < 5 && movedMeters >= 4) {
+                cleanSpeedMs = movedMeters / dtSec;
               }
             }
-
-            if (cleanSpeedMs < 0.65) cleanSpeedMs = 0;
-
-            const displaySpeed = addGpsSample(gpsSpeedSamples, cleanSpeedMs);
+            if (cleanSpeedMs !== null && cleanSpeedMs < 0.65) cleanSpeedMs = 0;
+            if (cleanSpeedMs !== null && movedMeters < movementDistanceThreshold) cleanSpeedMs = null;
+            const displaySpeed = cleanSpeedMs !== null
+              ? addGpsSample(gpsSpeedSamples, cleanSpeedMs) : null;
             currentPos = {
               lat: rawFilteredPos.lat,
               lon: rawFilteredPos.lon,
@@ -1358,8 +1379,9 @@ function startGPS() {
               displayAccuracy,
               speed: cleanSpeedMs,
               displaySpeed,
-              altitude: validAltitude !== null ? validAltitude : currentPos.altitude,
-              displayAltitude: displayAltitude !== null ? displayAltitude : currentPos.displayAltitude,
+              altitude: validAltitude,
+              displayAltitude,
+              positionQuality,
               _lastTs: timestamp
             };
           }
@@ -1367,11 +1389,9 @@ function startGPS() {
 
         if (!isFirstFix) {
           const previousMovementState = movementState;
-          const nextMovementState = updateMovementState(
-            cleanSpeedMs,
-            movementDistanceMeters,
-            movementDistanceThreshold
-          );
+          const nextMovementState = positionQuality === 'good'
+            ? updateMovementState(cleanSpeedMs, movementDistanceMeters, movementDistanceThreshold)
+            : 'unknown';
 
           // Bersihkan median lintas transisi agar nilai lama tidak menahan status baru.
           if (nextMovementState !== previousMovementState && nextMovementState !== 'unknown') {
@@ -1391,7 +1411,7 @@ function startGPS() {
         }
 
         markGpsSignalState('locked');
-        gpsStatusEl.textContent = acc <= 15 ? 'Satelit Akurat' : 'Satelit Terkunci';
+        gpsStatusEl.textContent = positionQuality === 'good' ? 'Satelit Akurat' : positionQuality === 'fair' ? 'Satelit Terkunci' : 'GPS Lemah • posisi ditahan';
         gpsStatusEl.className = 'status-badge locked';
 
         currentCoordsEl.textContent = formatCoordsPair(currentPos.lat, currentPos.lon);
@@ -1483,7 +1503,9 @@ const MS_TO_KMH = 3.6;
 
 function getDisplaySpeedMs() {
   if (!currentPos || gpsSignalState !== 'locked') return null;
-  const speed = Number(currentPos.displaySpeed ?? currentPos.speed);
+  const rawSpeed = currentPos.displaySpeed ?? currentPos.speed;
+  if (rawSpeed === null || rawSpeed === undefined) return null;
+  const speed = Number(rawSpeed);
   return Number.isFinite(speed) && speed >= 0 ? speed : null;
 }
 
