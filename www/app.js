@@ -1727,36 +1727,92 @@ if (btnExportWp && backupArea) {
 if (btnImportWp && backupArea) {
   btnImportWp.addEventListener('click', () => {
     const raw = backupArea.value.trim();
+    const MAX_BACKUP_BYTES = 1024 * 1024;
+    const MAX_WAYPOINTS = 5000;
+
     if (!raw) {
       alert('Tempelkan data JSON backup terlebih dahulu.');
       return;
     }
-    try {
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) {
-        alert('Format backup tidak valid.');
-        return;
-      }
-      const usedIds = new Set();
-      const validItems = parsed
-        .map((item, idx) => normalizeWaypoint(item, Date.now() + idx))
-        .filter((item) => {
-          if (!item || usedIds.has(item.id)) return false;
-          usedIds.add(item.id);
-          return true;
-        });
 
-      if (validItems.length === 0) {
-        alert('Tidak ada koordinat valid yang ditemukan.');
-        return;
-      }
-
-      waypoints = validItems;
-      saveWaypointsToStorage();
-      alert(`Berhasil memulihkan ${validItems.length} titik lokasi!`);
-    } catch (_) {
-      alert('Gagal membaca JSON. Pastikan teks disalin utuh.');
+    if (new Blob([raw]).size > MAX_BACKUP_BYTES) {
+      alert('Ukuran backup melebihi batas 1 MB. Impor dibatalkan.');
+      return;
     }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (_) {
+      alert('Gagal membaca JSON. Pastikan teks backup lengkap dan valid.');
+      return;
+    }
+
+    if (!Array.isArray(parsed)) {
+      alert('Format backup tidak valid. Data harus berupa array waypoint.');
+      return;
+    }
+
+    if (parsed.length === 0) {
+      alert('Backup kosong. Daftar waypoint saat ini tidak diubah.');
+      return;
+    }
+
+    if (parsed.length > MAX_WAYPOINTS) {
+      alert(`Backup berisi lebih dari ${MAX_WAYPOINTS} titik. Impor dibatalkan.`);
+      return;
+    }
+
+    const usedIds = new Set();
+    const imported = [];
+    let skipped = 0;
+    parsed.forEach((item, index) => {
+      let waypoint = normalizeWaypoint(item, Date.now() + index);
+      if (!waypoint) {
+        skipped += 1;
+        return;
+      }
+
+      if (usedIds.has(waypoint.id)) {
+        let replacementId = Date.now() + index + imported.length + 1;
+        while (usedIds.has(replacementId)) replacementId += 1;
+        waypoint = { ...waypoint, id: replacementId };
+      }
+      usedIds.add(waypoint.id);
+      imported.push(waypoint);
+    });
+
+    if (imported.length === 0) {
+      alert('Backup tidak memiliki waypoint valid. Data saat ini tetap dipertahankan.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Pulihkan ${imported.length} waypoint valid?` +
+      (skipped ? `\n${skipped} data tidak valid akan dilewati.` : '') +
+      '\nDaftar waypoint saat ini akan diganti.'
+    );
+    if (!confirmed) return;
+
+    const previousTargetId = activeTarget ? activeTarget.id : null;
+    waypoints = imported;
+    saveWaypointsToStorage();
+
+    if (previousTargetId !== null) {
+      const restoredTarget = waypoints.find((wp) => wp.id === previousTargetId);
+      if (restoredTarget) {
+        setActiveTarget(restoredTarget);
+      } else {
+        clearActiveTarget();
+      }
+    }
+
+    editingWaypointId = null;
+    renderWaypointList();
+    alert(
+      `Restore selesai: ${imported.length} waypoint dipulihkan` +
+      (skipped ? `, ${skipped} data tidak valid dilewati.` : '.')
+    );
   });
 }
 
