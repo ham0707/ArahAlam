@@ -1591,7 +1591,7 @@ function normalizeWaypoint(item, fallbackId = Date.now()) {
   if (lat === null || lon === null) return null;
 
   const rawName = typeof item.name === 'string'
-    ? item.name.replace(/[\\u0000-\\u001F\\u007F]/g, '').trim()
+    ? item.name.replace(/[\u0000-\u001F\u007F]/g, '').trim()
     : '';
   const name = (rawName || 'Titik Tanpa Nama').slice(0, 80);
 
