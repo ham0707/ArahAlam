@@ -1574,22 +1574,36 @@ if (wakeLockBtn) {
 }
 
 // Waypoints & Backup/Restore
+function parseWaypointCoordinate(value, min, max) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+
+  const parsed = typeof value === 'string' ? Number(value.trim()) : value;
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) return null;
+  return parsed;
+}
+
 function normalizeWaypoint(item, fallbackId = Date.now()) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
 
-  const lat = Number(item.lat);
-  const lon = Number(item.lon);
-  if (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
-      !Number.isFinite(lon) || lon < -180 || lon > 180) {
-    return null;
-  }
+  const lat = parseWaypointCoordinate(item.lat, -90, 90);
+  const lon = parseWaypointCoordinate(item.lon, -180, 180);
+  if (lat === null || lon === null) return null;
 
-  const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+  const rawName = typeof item.name === 'string'
+    ? item.name.replace(/[\\u0000-\\u001F\\u007F]/g, '').trim()
+    : '';
   const name = (rawName || 'Titik Tanpa Nama').slice(0, 80);
-  const rawId = Number(item.id);
+
+  const rawId = typeof item.id === 'number' || typeof item.id === 'string'
+    ? Number(item.id)
+    : NaN;
+  const safeFallbackId = Number.isSafeInteger(fallbackId) && fallbackId > 0
+    ? fallbackId
+    : Date.now();
   const id = Number.isSafeInteger(rawId) && rawId > 0
     ? rawId
-    : fallbackId;
+    : safeFallbackId;
 
   return { id, name, lat, lon };
 }
