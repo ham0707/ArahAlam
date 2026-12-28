@@ -20,7 +20,7 @@ let smoothedHeading = null;
 let activeTarget = null;
 let isMarineMode = false;
 let useDMSFormat = false;
-let waypoints = JSON.parse(localStorage.getItem('arahalam_waypoints')) || [];
+let waypoints = loadWaypointsFromStorage();
 let pendingSaveCoords = null;
 
 // State Rekam Jejak
@@ -596,12 +596,18 @@ function updateMapPosition(centerMap = false) {
 
 function renderMapWaypoints() {
   if (!map) return;
-  waypointMarkers.forEach((m) => map.removeLayer(m));
+  waypointMarkers.forEach((marker) => map.removeLayer(marker));
   waypointMarkers = [];
 
   waypoints.forEach((wp) => {
     const marker = L.marker([wp.lat, wp.lon]).addTo(map);
-    marker.bindPopup(`<b>${wp.name}</b><br><small>${wp.lat.toFixed(5)}, ${wp.lon.toFixed(5)}</small>`);
+    const popup = document.createElement('div');
+    const title = document.createElement('strong');
+    const coordinates = document.createElement('small');
+    title.textContent = wp.name;
+    coordinates.textContent = `${wp.lat.toFixed(5)}, ${wp.lon.toFixed(5)}`;
+    popup.append(title, document.createElement('br'), coordinates);
+    marker.bindPopup(popup);
     marker.on('click', () => setActiveTarget(wp));
     waypointMarkers.push(marker);
   });
@@ -1528,8 +1534,71 @@ if (wakeLockBtn) {
 }
 
 // Waypoints & Backup/Restore
+function normalizeWaypoint(item, fallbackId = Date.now()) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+
+  const lat = Number(item.lat);
+  const lon = Number(item.lon);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
+      !Number.isFinite(lon) || lon < -180 || lon > 180) {
+    return null;
+  }
+
+  const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+  const name = (rawName || 'Titik Tanpa Nama').slice(0, 80);
+  const rawId = Number(item.id);
+  const id = Number.isSafeInteger(rawId) && rawId > 0
+    ? rawId
+    : fallbackId;
+
+  return { id, name, lat, lon };
+}
+
+function loadWaypointsFromStorage() {
+  try {
+    const raw = localStorage.getItem('arahalam_waypoints');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      console.warn('Data waypoint tersimpan bukan array; data asli dipertahankan.');
+      return [];
+    }
+
+    const usedIds = new Set();
+    const valid = [];
+    parsed.forEach((item, index) => {
+      let waypoint = normalizeWaypoint(item, Date.now() + index);
+      if (!waypoint) return;
+      if (usedIds.has(waypoint.id)) {
+        waypoint = { ...waypoint, id: Date.now() + index + valid.length + 1 };
+        while (usedIds.has(waypoint.id)) waypoint.id += 1;
+      }
+      usedIds.add(waypoint.id);
+      valid.push(waypoint);
+    });
+    return valid;
+  } catch (error) {
+    console.warn('Gagal membaca waypoint tersimpan. Data asli tidak dihapus:', error);
+    return [];
+  }
+}
+
 function saveWaypointsToStorage() {
-  localStorage.setItem('arahalam_waypoints', JSON.stringify(waypoints));
+  const usedIds = new Set();
+  waypoints = waypoints
+    .map((item, index) => normalizeWaypoint(item, Date.now() + index))
+    .filter((item) => {
+      if (!item || usedIds.has(item.id)) return false;
+      usedIds.add(item.id);
+      return true;
+    });
+
+  try {
+    localStorage.setItem('arahalam_waypoints', JSON.stringify(waypoints));
+  } catch (error) {
+    console.error('Gagal menyimpan waypoint:', error);
+    alert('Penyimpanan titik lokasi gagal. Periksa ruang penyimpanan perangkat.');
+  }
   updateWaypointCount();
   renderWaypointList();
   renderMapWaypoints();
@@ -1580,13 +1649,18 @@ document.getElementById('btn-close-save').addEventListener('click', () => {
 
 document.getElementById('btn-confirm-save').addEventListener('click', () => {
   if (!pendingSaveCoords) return;
-  const name = document.getElementById('input-current-name').value.trim() || `Titik #${waypoints.length + 1}`;
-  const newWp = {
+  const enteredName = document.getElementById('input-current-name').value.trim();
+  const name = (enteredName || `Titik #${waypoints.length + 1}`).slice(0, 80);
+  const newWp = normalizeWaypoint({
     id: Date.now(),
     name,
     lat: pendingSaveCoords.lat,
     lon: pendingSaveCoords.lon
-  };
+  });
+  if (!newWp) {
+    alert('Koordinat waypoint tidak valid. Lokasi tidak disimpan.');
+    return;
+  }
   waypoints.unshift(newWp);
   saveWaypointsToStorage();
   setActiveTarget(newWp);
@@ -1606,11 +1680,15 @@ document.getElementById('btn-close-modal').addEventListener('click', () => {
 
 document.getElementById('btn-add-manual').addEventListener('click', () => {
   const name = document.getElementById('input-wp-name').value.trim();
-  const lat = parseFloat(document.getElementById('input-wp-lat').value);
-  const lon = parseFloat(document.getElementById('input-wp-lon').value);
+  const latInput = document.getElementById('input-wp-lat').value.trim();
+  const lonInput = document.getElementById('input-wp-lon').value.trim();
+  const lat = Number(latInput);
+  const lon = Number(lonInput);
 
-  if (!name || isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-    alert('Masukkan nama lokasi serta angka Latitude dan Longitude yang valid.');
+  if (!name || name.length > 80 || !latInput || !lonInput ||
+      !Number.isFinite(lat) || !Number.isFinite(lon) ||
+      lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    alert('Masukkan nama (maksimal 80 karakter) serta koordinat Latitude dan Longitude yang valid.');
     return;
   }
 
@@ -1656,14 +1734,14 @@ if (btnImportWp && backupArea) {
         alert('Format backup tidak valid.');
         return;
       }
+      const usedIds = new Set();
       const validItems = parsed
-        .filter((item) => item && typeof item.lat === 'number' && typeof item.lon === 'number')
-        .map((item, idx) => ({
-          id: item.id || Date.now() + idx,
-          name: String(item.name || `Titik Restore #${idx + 1}`),
-          lat: item.lat,
-          lon: item.lon
-        }));
+        .map((item, idx) => normalizeWaypoint(item, Date.now() + idx))
+        .filter((item) => {
+          if (!item || usedIds.has(item.id)) return false;
+          usedIds.add(item.id);
+          return true;
+        });
 
       if (validItems.length === 0) {
         alert('Tidak ada koordinat valid yang ditemukan.');
@@ -1691,16 +1769,28 @@ function renderWaypointList() {
   waypoints.forEach((wp) => {
     const item = document.createElement('div');
     item.className = 'wp-item';
-    item.innerHTML = `
-      <div class="wp-item-info">
-        <strong>${wp.name}</strong>
-        <small>${wp.lat.toFixed(6)}, ${wp.lon.toFixed(6)}</small>
-      </div>
-      <div class="wp-actions">
-        <button class="btn-go" data-id="${wp.id}">Tuju</button>
-        <button class="btn-del" data-id="${wp.id}">Hapus</button>
-      </div>
-    `;
+
+    const info = document.createElement('div');
+    info.className = 'wp-item-info';
+    const name = document.createElement('strong');
+    const coordinates = document.createElement('small');
+    name.textContent = wp.name;
+    coordinates.textContent = `${wp.lat.toFixed(6)}, ${wp.lon.toFixed(6)}`;
+    info.append(name, coordinates);
+
+    const actions = document.createElement('div');
+    actions.className = 'wp-actions';
+    const goButton = document.createElement('button');
+    goButton.className = 'btn-go';
+    goButton.dataset.id = String(wp.id);
+    goButton.textContent = 'Tuju';
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'btn-del';
+    deleteButton.dataset.id = String(wp.id);
+    deleteButton.textContent = 'Hapus';
+    actions.append(goButton, deleteButton);
+
+    item.append(info, actions);
     listEl.appendChild(item);
   });
 
