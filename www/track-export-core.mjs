@@ -2,9 +2,13 @@ export function normalizeTrackPoints(input) {
   if (!Array.isArray(input)) return [];
   return input.flatMap((point) => {
     if (!point || typeof point !== "object" || Array.isArray(point)) return [];
-    const lat = Number(point.lat);
-    const lon = Number(point.lon);
-    const ts = Number(point.ts ?? point.timestamp);
+    const hasLat = point.lat !== null && point.lat !== undefined && String(point.lat).trim() !== "";
+    const hasLon = point.lon !== null && point.lon !== undefined && String(point.lon).trim() !== "";
+    const hasTimestamp = (point.ts ?? point.timestamp) !== null &&
+      (point.ts ?? point.timestamp) !== undefined && String(point.ts ?? point.timestamp).trim() !== "";
+    const lat = hasLat ? Number(point.lat) : NaN;
+    const lon = hasLon ? Number(point.lon) : NaN;
+    const ts = hasTimestamp ? Number(point.ts ?? point.timestamp) : NaN;
     if (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
         !Number.isFinite(lon) || lon < -180 || lon > 180 ||
         !Number.isFinite(ts) || ts <= 0 || ts > Date.now() + 60000) return [];
@@ -16,7 +20,7 @@ export function normalizeTrackPoints(input) {
     return [{
       lat, lon, ts, segment,
       accuracy: Number.isFinite(accuracy) && accuracy > 0 ? accuracy : null,
-      speed: Number.isFinite(speed) && speed >= 0 ? speed : null,
+      speed: point.speed !== null && point.speed !== undefined && String(point.speed).trim() !== "" && Number.isFinite(speed) && speed >= 0 ? speed : null,
       altitude: altitude !== null && Number.isFinite(altitude) ? altitude : null
     }];
   });
@@ -30,7 +34,7 @@ export function groupTrackSegments(points) {
   }
   return [...groups.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([segment, items]) => ({ segment, points: items.sort((a, b) => a.ts - b.ts) }));
+    .map(([segment, items]) => ({ segment, points: items }));
 }
 
 function xmlEscape(value) {
