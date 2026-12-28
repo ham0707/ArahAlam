@@ -601,7 +601,13 @@ function renderMapWaypoints() {
   waypointMarkers = [];
 
   waypoints.forEach((wp) => {
-    const marker = L.marker([wp.lat, wp.lon]).addTo(map);
+    const marker = L.marker([wp.lat, wp.lon], {
+      riseOnHover: true,
+      keyboard: true,
+      alt: `Waypoint: ${wp.name}`
+    }).addTo(map);
+    marker.options.waypointId = wp.id;
+
     const popup = document.createElement('div');
     const title = document.createElement('strong');
     const coordinates = document.createElement('small');
@@ -612,6 +618,39 @@ function renderMapWaypoints() {
     marker.on('click', () => setActiveTarget(wp));
     waypointMarkers.push(marker);
   });
+
+  syncWaypointMarkerState();
+}
+
+function syncWaypointMarkerState() {
+  waypointMarkers.forEach((marker) => {
+    const isActive = Boolean(activeTarget) &&
+      marker.options.waypointId === activeTarget.id;
+    marker.setOpacity(isActive ? 1 : 0.78);
+    marker.setZIndexOffset(isActive ? 1000 : 0);
+  });
+}
+
+function focusWaypointOnMap(wp) {
+  if (!wp || !Number.isFinite(wp.lat) || !Number.isFinite(wp.lon)) return;
+
+  tabMap.classList.add('active');
+  tabCompass.classList.remove('active');
+  viewMap.classList.remove('hidden');
+  viewCompass.classList.add('hidden');
+  initMap();
+
+  // Beri Leaflet waktu menghitung ulang ukuran setelah panel peta ditampilkan.
+  setTimeout(() => {
+    if (!map) return;
+    map.invalidateSize();
+    mapFollowEnabled = false;
+    map.setView([wp.lat, wp.lon], Math.max(map.getZoom(), 16), { animate: true });
+    const marker = waypointMarkers.find((item) =>
+      item.options.waypointId === wp.id
+    );
+    if (marker) marker.openPopup();
+  }, 180);
 }
 
 function updateTargetLineOnMap() {
@@ -1615,6 +1654,7 @@ function setActiveTarget(wp) {
   activeTargetCoordsEl.textContent = formatCoordsPair(wp.lat, wp.lon);
   btnClearTarget.classList.remove('hidden');
   updateTelemetry();
+  syncWaypointMarkerState();
   updateTargetLineOnMap();
 }
 
@@ -1626,6 +1666,7 @@ function clearActiveTarget() {
   btnClearTarget.classList.add('hidden');
   targetArrowWrapperEl.classList.add('hidden');
   updateTelemetry();
+  syncWaypointMarkerState();
   updateTargetLineOnMap();
 }
 
@@ -1928,6 +1969,7 @@ function renderWaypointList() {
       if (action === 'go') {
         setActiveTarget(selected);
         modalWaypoints.classList.add('hidden');
+        focusWaypointOnMap(selected);
         return;
       }
 
