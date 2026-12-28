@@ -77,6 +77,18 @@ const btnClearTrack = document.getElementById('btn-clear-track');
 const trackInfoBadge = document.getElementById('track-info-badge');
 
 updateNetworkStatus();
+const marineDataStatusEl = document.getElementById('marine-data-status');
+if (marineDataStatusEl && window.ArahAlamMarineData) {
+  const unavailable = window.ArahAlamMarineData.getUnavailableStatus()
+    .map((item) => item.label + ': belum terhubung');
+  marineDataStatusEl.textContent = 'Data laut: ' + unavailable.join(' • ') +
+    '. Verifikasi melalui sumber resmi.';
+}
+const systemHealthStatusEl = document.getElementById('system-health-status');
+if (systemHealthStatusEl && window.ArahAlamDiagnostics) {
+  const checks = window.ArahAlamDiagnostics.runCapabilities(window);
+  systemHealthStatusEl.textContent = window.ArahAlamDiagnostics.summarize(checks);
+}
 updateWaypointCount();
 updateTrackUI();
 updateTrackRecordingUI();
