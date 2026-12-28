@@ -43,6 +43,10 @@ let userMarker = null;
 let userAccuracyCircle = null;
 let targetLine = null;
 let waypointMarkers = [];
+let depthPointLayer = null;
+let depthPointsVisible = true;
+let depthPointDataset = null;
+const depthInfoBadge = document.getElementById('depth-info-badge');
 
 const gpsStatusEl = document.getElementById('gps-status');
 const netStatusEl = document.getElementById('net-status');
@@ -497,6 +501,163 @@ const OfflineCacheTileLayer = L.TileLayer.extend({
   }
 });
 
+const DEPTH_DB_NAME = 'ArahAlamDepthPoints';
+const DEPTH_STORE_NAME = 'datasets';
+
+function openDepthPointsDB() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) {
+      reject(new Error('IndexedDB tidak tersedia.'));
+      return;
+    }
+    const request = indexedDB.open(DEPTH_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(DEPTH_STORE_NAME)) {
+        request.result.createObjectStore(DEPTH_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    request.onerror = () => reject(request.error || new Error('Database depth points gagal dibuka.'));
+  });
+}
+
+async function saveDepthDataset(dataset) {
+  const db = await openDepthPointsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DEPTH_STORE_NAME, 'readwrite');
+    tx.objectStore(DEPTH_STORE_NAME).put(dataset, 'active');
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error || new Error('Penyimpanan depth points gagal.'));
+    tx.onabort = () => reject(tx.error || new Error('Penyimpanan depth points dibatalkan.'));
+  });
+}
+
+async function loadDepthDataset() {
+  const db = await openDepthPointsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DEPTH_STORE_NAME, 'readonly');
+    const request = tx.objectStore(DEPTH_STORE_NAME).get('active');
+    let result = null;
+    request.onsuccess = () => { result = request.result || null; };
+    request.onerror = () => reject(request.error || new Error('Pembacaan depth points gagal.'));
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error || new Error('Pembacaan depth points gagal.'));
+    tx.onabort = () => reject(tx.error || new Error('Pembacaan depth points dibatalkan.'));
+  });
+}
+
+function updateDepthPointStatus() {
+  if (!depthInfoBadge) return;
+  if (!depthPointDataset || !Array.isArray(depthPointDataset.points)) {
+    depthInfoBadge.textContent = 'Kedalaman: belum ada data resmi';
+    return;
+  }
+  depthInfoBadge.textContent = `Depth: ${depthPointDataset.points.length} titik • ${depthPointDataset.metadata.datasetName}`;
+}
+
+function renderDepthPoints() {
+  if (!map) return;
+  if (depthPointLayer) {
+    map.removeLayer(depthPointLayer);
+    depthPointLayer = null;
+  }
+  if (!depthPointsVisible || !depthPointDataset || !Array.isArray(depthPointDataset.points)) return;
+
+  const markers = depthPointDataset.points.map((point) => {
+    const marker = L.circleMarker([point.lat, point.lon], {
+      radius: 5,
+      color: '#7dd3fc',
+      weight: 2,
+      fillColor: '#082f49',
+      fillOpacity: 0.95
+    });
+    const popup = document.createElement('div');
+    popup.className = 'depth-popup';
+    const title = document.createElement('strong');
+    title.textContent = `Kedalaman ${point.depthM.toFixed(1)} m`;
+    const source = document.createElement('small');
+    source.textContent = `Sumber: ${depthPointDataset.metadata.sourceName}`;
+    const datum = document.createElement('small');
+    datum.textContent = `Datum vertikal: ${depthPointDataset.metadata.verticalDatum}`;
+    const warning = document.createElement('small');
+    warning.textContent = 'Data referensi; bukan pengganti peta laut resmi atau sounding terkini.';
+    popup.append(title, source, datum, warning);
+    marker.bindPopup(popup);
+    return marker;
+  });
+  depthPointLayer = L.layerGroup(markers).addTo(map);
+}
+
+async function initializeDepthPoints() {
+  try {
+    depthPointDataset = await loadDepthDataset();
+    updateDepthPointStatus();
+    renderDepthPoints();
+  } catch (error) {
+    console.warn('Depth points belum dapat dimuat:', error);
+    if (depthInfoBadge) depthInfoBadge.textContent = 'Kedalaman: penyimpanan belum tersedia';
+  }
+}
+
+const depthToggleButton = document.getElementById('btn-depth-toggle');
+if (depthToggleButton) {
+  depthToggleButton.addEventListener('click', () => {
+    depthPointsVisible = !depthPointsVisible;
+    depthToggleButton.classList.toggle('active', depthPointsVisible);
+    depthToggleButton.setAttribute('aria-pressed', String(depthPointsVisible));
+    depthToggleButton.textContent = depthPointsVisible ? '🌊 Depth' : '🌊 Depth OFF';
+    renderDepthPoints();
+  });
+}
+
+const depthImportButton = document.getElementById('btn-depth-import');
+const depthFileInput = document.getElementById('depth-file-input');
+if (depthImportButton && depthFileInput) {
+  depthImportButton.addEventListener('click', () => depthFileInput.click());
+  depthFileInput.addEventListener('change', async () => {
+    const file = depthFileInput.files && depthFileInput.files[0];
+    depthFileInput.value = '';
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert('File maksimal 10 MB. Gunakan GeoJSON wilayah yang lebih kecil.');
+      return;
+    }
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!window.ArahAlamDepthPoints) throw new Error('Modul validasi depth points tidak tersedia.');
+      const result = window.ArahAlamDepthPoints.validateDepthFeatureCollection(parsed);
+      if (!result.valid) {
+        throw new Error(`GeoJSON ditolak: ${result.reason}`);
+      }
+      const dataset = {
+        points: result.points,
+        metadata: result.metadata,
+        importedAt: Date.now(),
+        originalFileName: file.name
+      };
+      await saveDepthDataset(dataset);
+      depthPointDataset = dataset;
+      depthPointsVisible = true;
+      if (depthToggleButton) {
+        depthToggleButton.classList.add('active');
+        depthToggleButton.setAttribute('aria-pressed', 'true');
+        depthToggleButton.textContent = '🌊 Depth';
+      }
+      updateDepthPointStatus();
+      renderDepthPoints();
+      alert(`Impor selesai: ${result.points.length} titik kedalaman valid.` +
+        (result.skipped ? ` ${result.skipped} titik tidak valid dilewati.` : ''));
+    } catch (error) {
+      console.error('Impor depth points gagal:', error);
+      alert(error.message || 'File depth points tidak dapat diimpor. Data sebelumnya tetap dipertahankan.');
+    }
+  });
+}
+
 function initMap() {
   if (map) {
     setTimeout(() => {
@@ -543,6 +704,7 @@ function initMap() {
   });
 
   renderMapWaypoints();
+  initializeDepthPoints();
   updateMapPosition(true);
   updateTrackUI();
 
