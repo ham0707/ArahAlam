@@ -887,14 +887,26 @@ document.getElementById('btn-layer-toggle').addEventListener('click', () => {
 });
 
 // Rekam Jejak Jalur (Track Recording)
-function saveTrackToStorage() {
+let trackStorageWarningShown = false;
+
+function saveTrackToStorage(nextTrackPoints = trackPoints) {
+  if (!Array.isArray(nextTrackPoints)) return false;
+
   try {
-    localStorage.setItem('arahalam_track_points', JSON.stringify(trackPoints));
+    const serialized = JSON.stringify(nextTrackPoints);
+    localStorage.setItem('arahalam_track_points', serialized);
+
+    // Ubah state aktif hanya setelah penulisan LocalStorage berhasil.
+    trackPoints = nextTrackPoints;
+    trackStorageWarningShown = false;
     updateTrackUI();
     return true;
   } catch (error) {
     console.error('Gagal menyimpan rekaman track:', error);
-    alert('Penyimpanan rekaman track gagal. Data sesi ini masih berada di memori aplikasi.');
+    if (!trackStorageWarningShown) {
+      alert('Penyimpanan track gagal. Data sebelumnya tetap dipertahankan; periksa ruang penyimpanan perangkat.');
+      trackStorageWarningShown = true;
+    }
     return false;
   }
 }
@@ -1009,8 +1021,7 @@ function recordTrackPoint(pos) {
 
   // Awal segmen baru selalu disimpan, meskipun dekat dengan segmen lama.
   if (!lastInSegment) {
-    trackPoints.push(point);
-    saveTrackToStorage();
+    saveTrackToStorage([...trackPoints, point]);
     return;
   }
 
@@ -1029,8 +1040,7 @@ function recordTrackPoint(pos) {
 
   // Abaikan pergeseran kecil hanya di dalam segmen yang sama.
   if (Number.isFinite(movedMeters) && movedMeters >= 4) {
-    trackPoints.push(point);
-    saveTrackToStorage();
+    saveTrackToStorage([...trackPoints, point]);
   }
 }
 
@@ -1071,8 +1081,14 @@ if (btnToggleTrack) {
 
 if (btnClearTrack) {
   btnClearTrack.addEventListener('click', () => {
-    trackPoints = [];
-    saveTrackToStorage();
+    if (!trackPoints.length) return;
+    if (!window.confirm('Hapus seluruh riwayat track yang tersimpan?')) return;
+
+    // Riwayat baru dikosongkan di memori setelah penyimpanan kosong berhasil.
+    if (saveTrackToStorage([])) {
+      trackSegmentId += 1;
+      hasStartedTrackRecording = false;
+    }
   });
 }
 
