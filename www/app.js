@@ -22,6 +22,7 @@ let isMarineMode = false;
 let useDMSFormat = false;
 let waypoints = loadWaypointsFromStorage();
 let pendingSaveCoords = null;
+let editingWaypointId = null;
 
 // State Rekam Jejak
 let isRecordingTrack = false;
@@ -1617,7 +1618,7 @@ function setActiveTarget(wp) {
   updateTargetLineOnMap();
 }
 
-btnClearTarget.addEventListener('click', () => {
+function clearActiveTarget() {
   activeTarget = null;
   activeTargetNameEl.textContent = 'Belum ada tujuan dipilih';
   activeTargetCoordsEl.textContent = '-- , --';
@@ -1626,7 +1627,9 @@ btnClearTarget.addEventListener('click', () => {
   targetArrowWrapperEl.classList.add('hidden');
   updateTelemetry();
   updateTargetLineOnMap();
-});
+}
+
+btnClearTarget.addEventListener('click', clearActiveTarget);
 
 const modalSaveCurrent = document.getElementById('modal-save-current');
 document.getElementById('btn-save-spot').addEventListener('click', () => {
@@ -1762,13 +1765,62 @@ function renderWaypointList() {
   listEl.innerHTML = '';
 
   if (waypoints.length === 0) {
-    listEl.innerHTML = '<p style="text-align:center; color:#8fa3b8; font-size:13px; padding:12px;">Belum ada titik lokasi tersimpan.</p>';
+    editingWaypointId = null;
+    const empty = document.createElement('p');
+    empty.className = 'waypoint-empty';
+    empty.textContent = 'Belum ada titik lokasi tersimpan.';
+    listEl.appendChild(empty);
     return;
   }
 
   waypoints.forEach((wp) => {
     const item = document.createElement('div');
     item.className = 'wp-item';
+
+    if (editingWaypointId === wp.id) {
+      const editor = document.createElement('div');
+      editor.className = 'wp-edit-form';
+
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.maxLength = 80;
+      nameInput.className = 'wp-edit-name';
+      nameInput.value = wp.name;
+      nameInput.setAttribute('aria-label', 'Nama waypoint');
+
+      const coordInputs = document.createElement('div');
+      coordInputs.className = 'coord-inputs';
+      const latInput = document.createElement('input');
+      latInput.type = 'number';
+      latInput.step = 'any';
+      latInput.className = 'wp-edit-lat';
+      latInput.value = String(wp.lat);
+      latInput.setAttribute('aria-label', 'Latitude waypoint');
+      const lonInput = document.createElement('input');
+      lonInput.type = 'number';
+      lonInput.step = 'any';
+      lonInput.className = 'wp-edit-lon';
+      lonInput.value = String(wp.lon);
+      lonInput.setAttribute('aria-label', 'Longitude waypoint');
+      coordInputs.append(latInput, lonInput);
+
+      const editActions = document.createElement('div');
+      editActions.className = 'wp-edit-actions';
+      const saveButton = document.createElement('button');
+      saveButton.className = 'btn-go';
+      saveButton.dataset.action = 'save-edit';
+      saveButton.dataset.id = String(wp.id);
+      saveButton.textContent = 'Simpan';
+      const cancelButton = document.createElement('button');
+      cancelButton.className = 'btn-secondary';
+      cancelButton.dataset.action = 'cancel-edit';
+      cancelButton.textContent = 'Batal';
+      editActions.append(saveButton, cancelButton);
+      editor.append(nameInput, coordInputs, editActions);
+      item.appendChild(editor);
+      listEl.appendChild(item);
+      return;
+    }
 
     const info = document.createElement('div');
     info.className = 'wp-item-info';
@@ -1782,34 +1834,90 @@ function renderWaypointList() {
     actions.className = 'wp-actions';
     const goButton = document.createElement('button');
     goButton.className = 'btn-go';
+    goButton.dataset.action = 'go';
     goButton.dataset.id = String(wp.id);
     goButton.textContent = 'Tuju';
+
+    const editButton = document.createElement('button');
+    editButton.className = 'btn-edit';
+    editButton.dataset.action = 'edit';
+    editButton.dataset.id = String(wp.id);
+    editButton.textContent = 'Edit';
+
     const deleteButton = document.createElement('button');
     deleteButton.className = 'btn-del';
+    deleteButton.dataset.action = 'delete';
     deleteButton.dataset.id = String(wp.id);
     deleteButton.textContent = 'Hapus';
-    actions.append(goButton, deleteButton);
+    actions.append(goButton, editButton, deleteButton);
 
     item.append(info, actions);
     listEl.appendChild(item);
   });
 
-  listEl.querySelectorAll('.btn-go').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      const id = Number(e.target.dataset.id);
-      const selected = waypoints.find((w) => w.id === id);
-      if (selected) {
+  listEl.querySelectorAll('button[data-action]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const action = button.dataset.action;
+      const id = Number(button.dataset.id);
+
+      if (action === 'cancel-edit') {
+        editingWaypointId = null;
+        renderWaypointList();
+        return;
+      }
+
+      const selected = waypoints.find((wp) => wp.id === id);
+      if (!selected) return;
+
+      if (action === 'go') {
         setActiveTarget(selected);
         modalWaypoints.classList.add('hidden');
+        return;
       }
-    });
-  });
 
-  listEl.querySelectorAll('.btn-del').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      const id = Number(e.target.dataset.id);
-      waypoints = waypoints.filter((w) => w.id !== id);
-      saveWaypointsToStorage();
+      if (action === 'edit') {
+        editingWaypointId = id;
+        renderWaypointList();
+        const input = listEl.querySelector('.wp-edit-name');
+        if (input) input.focus();
+        return;
+      }
+
+      if (action === 'save-edit') {
+        const row = button.closest('.wp-edit-form');
+        if (!row) return;
+        const name = row.querySelector('.wp-edit-name').value.trim();
+        const latText = row.querySelector('.wp-edit-lat').value.trim();
+        const lonText = row.querySelector('.wp-edit-lon').value.trim();
+        const lat = Number(latText);
+        const lon = Number(lonText);
+
+        if (!name || name.length > 80 || !latText || !lonText ||
+            !Number.isFinite(lat) || !Number.isFinite(lon) ||
+            lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+          alert('Nama wajib diisi (maksimal 80 karakter). Latitude harus -90 sampai 90 dan Longitude -180 sampai 180.');
+          return;
+        }
+
+        const updated = normalizeWaypoint({ id: selected.id, name, lat, lon });
+        if (!updated) {
+          alert('Data waypoint tidak valid dan tidak disimpan.');
+          return;
+        }
+        waypoints = waypoints.map((wp) => wp.id === id ? updated : wp);
+        editingWaypointId = null;
+        saveWaypointsToStorage();
+        if (activeTarget && activeTarget.id === id) setActiveTarget(updated);
+        return;
+      }
+
+      if (action === 'delete') {
+        if (!window.confirm(`Hapus waypoint "${selected.name}"?`)) return;
+        waypoints = waypoints.filter((wp) => wp.id !== id);
+        editingWaypointId = null;
+        saveWaypointsToStorage();
+        if (activeTarget && activeTarget.id === id) clearActiveTarget();
+      }
     });
   });
 }
