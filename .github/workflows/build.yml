@@ -43,6 +43,11 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Validate JavaScript syntax
+        run: |
+          node --check www/app.js
+          node --check www/gps-logger.js
+
       - name: Build web assets
         run: npm run build
 
