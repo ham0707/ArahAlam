@@ -614,6 +614,114 @@ if (depthToggleButton) {
   });
 }
 
+const depthFetchButton = document.getElementById('btn-depth-fetch');
+const BATNAS_IMAGE_SERVICE = 'https://geoservices.big.go.id/raster/rest/services/BATNAS/Grid_Batimetri_Indonesia/ImageServer';
+
+async function fetchBatnasDepthPoints() {
+  if (!map) throw new Error('Peta belum siap.');
+  if (navigator.onLine === false) throw new Error('Koneksi internet diperlukan untuk mengambil data BATNAS.');
+  const bounds = map.getBounds();
+  const geometry = {
+    xmin: bounds.getWest(),
+    ymin: bounds.getSouth(),
+    xmax: bounds.getEast(),
+    ymax: bounds.getNorth(),
+    spatialReference: { wkid: 4326 }
+  };
+  const params = new URLSearchParams({
+    geometry: JSON.stringify(geometry),
+    geometryType: 'esriGeometryEnvelope',
+    sampleCount: '160',
+    returnFirstValueOnly: 'true',
+    interpolation: 'RSP_NearestNeighbor',
+    f: 'json'
+  });
+  const response = await fetch(BATNAS_IMAGE_SERVICE + '/getSamples?' + params.toString(), {
+    method: 'GET',
+    headers: { Accept: 'application/json' }
+  });
+  if (!response.ok) throw new Error('Server BATNAS BIG merespons HTTP ' + response.status + '.');
+  const payload = await response.json();
+  if (payload.error) throw new Error(payload.error.message || 'Layanan BATNAS menolak permintaan.');
+  if (!Array.isArray(payload.samples)) throw new Error('Format respons BATNAS tidak dikenali.');
+
+  const sampled = [];
+  for (const sample of payload.samples) {
+    const location = sample && sample.location;
+    const rawValue = sample && sample.value;
+    const elevation = Number(rawValue);
+    const lon = location ? Number(location.x) : NaN;
+    const lat = location ? Number(location.y) : NaN;
+    // BATNAS memakai nilai elevasi relatif MSL: nilai negatif adalah dasar laut.
+    // Nilai nol/positif (daratan atau garis pantai) bukan titik kedalaman laut.
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) ||
+        !Number.isFinite(elevation) || elevation >= 0 ||
+        lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+    sampled.push({ lat, lon, depthM: Math.abs(elevation) });
+  }
+  if (sampled.length === 0) {
+    throw new Error('Tidak ditemukan nilai dasar laut pada area peta ini. Geser peta ke perairan dan coba lagi.');
+  }
+
+  const previous = depthPointDataset && Array.isArray(depthPointDataset.points)
+    ? depthPointDataset.points : [];
+  const combined = new Map();
+  for (const point of previous.concat(sampled)) {
+    combined.set(point.lat.toFixed(5) + ',' + point.lon.toFixed(5), point);
+  }
+  const points = Array.from(combined.values()).slice(-20000);
+  const dataset = {
+    points,
+    metadata: {
+      sourceName: 'Badan Informasi Geospasial (BIG) - BATNAS',
+      sourceUrl: BATNAS_IMAGE_SERVICE,
+      datasetName: 'BATNAS Grid Batimetri Indonesia (layanan raster BIG)',
+      verticalDatum: 'MSL'
+    },
+    importedAt: Date.now(),
+    sampleCount: sampled.length,
+    sourceArea: {
+      west: bounds.getWest(),
+      south: bounds.getSouth(),
+      east: bounds.getEast(),
+      north: bounds.getNorth()
+    }
+  };
+  await saveDepthDataset(dataset);
+  depthPointDataset = dataset;
+  depthPointsVisible = true;
+  if (depthToggleButton) {
+    depthToggleButton.classList.add('active');
+    depthToggleButton.setAttribute('aria-pressed', 'true');
+    depthToggleButton.textContent = '🌊 Depth';
+  }
+  updateDepthPointStatus();
+  renderDepthPoints();
+  return sampled.length;
+}
+
+if (depthFetchButton) {
+  depthFetchButton.addEventListener('click', async () => {
+    if (depthFetchButton.disabled) return;
+    const originalText = depthFetchButton.textContent;
+    depthFetchButton.disabled = true;
+    depthFetchButton.textContent = '⏳ Ambil...';
+    if (depthInfoBadge) depthInfoBadge.textContent = 'Mengambil sampel BATNAS BIG...';
+    try {
+      const count = await fetchBatnasDepthPoints();
+      alert(count + ' titik kedalaman BATNAS berhasil diambil untuk area peta ini dan disimpan offline.');
+    } catch (error) {
+      console.error('Pengambilan BATNAS gagal:', error);
+      if (depthInfoBadge) depthInfoBadge.textContent = 'BATNAS: pengambilan gagal';
+      alert(error.message || 'Data BATNAS tidak dapat diambil. Coba lagi saat online.');
+    } finally {
+      depthFetchButton.disabled = false;
+      depthFetchButton.textContent = originalText;
+      updateDepthPointStatus();
+    }
+  });
+}
+
 const depthImportButton = document.getElementById('btn-depth-import');
 const depthFileInput = document.getElementById('depth-file-input');
 if (depthImportButton && depthFileInput) {
